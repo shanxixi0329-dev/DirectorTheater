@@ -1144,7 +1144,7 @@ const membershipSafeActions = new Set([
   'mascot-next-message', 'toggle-script-mode', 'toggle-shotlist-mode', 'toggle-storyboard-mode',
   'open-document-find', 'navigate-document-find', 'locate-document-find', 'close-document-find', 'load-source-file',
   'select-episode', 'set-asset-filter', 'refresh-assets', 'refresh-asset-prompts',
-  'locate-check', 'locate-script-check', 'close-modal', 'close-action-dialog', 'close-builtin-template',
+  'locate-check', 'locate-script-check', 'close-modal', 'close-action-dialog', 'close-builtin-template', 'builtin-template-backdrop',
   'close-workflow-review', 'close-workflow-batch', 'close-task-review', 'close-batch',
   'open-projects', 'close-projects', 'adopt-folder', 'select-recent-project',
   'forget-project', 'forget-all-projects',
@@ -1314,7 +1314,30 @@ function renderMembershipModal() {
 function renderBuiltinTemplateModal() {
   const preview = state.builtinTemplatePreview;
   if (!preview) return;
-  modalRoot.innerHTML = `<div class="modal-overlay builtin-template-overlay"><div class="modal builtin-template-modal" role="dialog" aria-modal="true" aria-labelledby="builtin-template-title"><div class="modal-head"><div><div class="eyebrow">BUILT-IN TEMPLATE · MEMBER ONLY</div><h2 id="builtin-template-title">${escapeHTML(preview.template?.label || preview.template?.name || '内置提示词')}</h2></div><button class="modal-close" data-action="close-builtin-template" aria-label="关闭提示词预览">×</button></div><textarea class="builtin-template-content" aria-label="内置提示词正文" readonly>${escapeHTML(preview.content || '')}</textarea><div class="form-actions"><button class="button secondary" data-action="copy-builtin-template">复制内容</button><button class="button" data-action="close-builtin-template">关闭</button></div></div></div>`;
+  const tpl = preview.template || {};
+  const editable = membershipCanEdit();
+  const canApply = Boolean(state.project && ['script', 'shotlist', 'prompt15', 'prompt30', 'seriesOutline'].includes(tpl.slot));
+  modalRoot.innerHTML = `<div class="modal-overlay builtin-template-overlay" data-action="builtin-template-backdrop"><div class="modal builtin-template-modal" role="dialog" aria-modal="true" aria-labelledby="builtin-template-title">
+    <div class="modal-head">
+      <div>
+        <div class="eyebrow">BUILT-IN TEMPLATE · 可自定义修改</div>
+        <div class="builtin-template-title-row">
+          <h2 id="builtin-template-title">${escapeHTML(tpl.label || tpl.name || '内置提示词')}</h2>
+          <span class="badge ${preview.customized ? 'warn' : 'pass'}">${preview.customized ? '已自定义（本机生效）' : '原版默认'}</span>
+        </div>
+      </div>
+      <button class="modal-close" data-action="close-builtin-template" aria-label="关闭提示词编辑">×</button>
+    </div>
+    <p class="hint" style="margin:0 0 10px">可直接修改下方正文；点击「保存自定义修改」后会保存在本机用户目录并在所有项目自动生效，随时可一键恢复原版默认。</p>
+    <textarea id="builtin-template-editor" class="builtin-template-content" aria-label="内置提示词正文" spellcheck="false" ${editable ? '' : 'readonly'}>${escapeHTML(preview.content || '')}</textarea>
+    <div class="form-actions" style="margin-top:12px">
+      ${editable ? '<button class="button" data-action="save-builtin-template">保存自定义修改</button>' : ''}
+      ${editable && canApply ? '<button class="button secondary" data-action="save-and-use-builtin-template">保存并设为当前使用</button>' : ''}
+      ${editable && preview.customized ? '<button class="button quiet danger" data-action="reset-builtin-template">恢复原版默认</button>' : ''}
+      <button class="button secondary" data-action="copy-builtin-template">复制内容</button>
+      <button class="button quiet" data-action="close-builtin-template">关闭</button>
+    </div>
+  </div></div>`;
 }
 
 function renderBuiltinTemplateLibrary() {
@@ -1324,11 +1347,11 @@ function renderBuiltinTemplateLibrary() {
   }
   const templates = state.builtinTemplates || [];
   const current = normalizeWorkflowTemplates(state.project?.workflowTemplates);
-  const activeSlots = ['script', 'shotlist', current.promptMode === '15' ? 'prompt15' : 'prompt30'];
+  const activeSlots = ['seriesOutline', 'script', 'shotlist', current.promptMode === '15' ? 'prompt15' : 'prompt30'];
   const categories = { script: 'script', shotlist: 'storyboard', prompt15: 'shared', prompt30: 'shared' };
-  const currentIds = new Set(activeSlots.filter((slot) => !(state.project?.ruleDocuments || []).some((doc) => doc.category === categories[slot] && doc.enabled !== false)).map((slot) => current[slot]?.id).filter(Boolean));
+  const currentIds = new Set(activeSlots.filter((slot) => !categories[slot] || !(state.project?.ruleDocuments || []).some((doc) => doc.category === categories[slot] && doc.enabled !== false)).map((slot) => current[slot]?.id).filter(Boolean));
   const categoryLabel = { planning: '前期规划', script: '原文转剧本', shotlist: '剧本转分镜', prompt: '分镜转提示词' };
-  return `<article class="card builtin-library"><div class="card-title"><div><h2>内置提示词库</h2><p class="hint">选择生产模板后会用于对应生成步骤；时长配置和全剧大纲可查看、复制，用于前期规划。</p></div><span class="badge pass">会员已解锁</span></div><div class="builtin-template-grid">${templates.map((item) => `<div class="builtin-template-row ${currentIds.has(item.id) ? 'current' : ''}"><div><span>${escapeHTML(categoryLabel[item.category] || item.category)}</span><strong>${escapeHTML(item.label)}</strong><small>${currentIds.has(item.id) ? '当前使用' : escapeHTML(item.name)}</small></div><div class="form-actions"><button class="button quiet small" data-action="preview-builtin-template" data-template-id="${escapeHTML(item.id)}">查看</button>${item.category === 'planning' ? '<span class="hint">规划参考</span>' : `<button class="button secondary small" data-action="use-builtin-template" data-template-id="${escapeHTML(item.id)}">用于生成</button>`}</div></div>`).join('')}</div></article>`;
+  return `<article class="card builtin-library"><div class="card-title"><div><h2>内置提示词库</h2><p class="hint">点「查看 / 自定义」可直接改写并保存为你的专属版本（支持随时恢复原版默认）；点「用于生成」即设为当前项目默认模板。</p></div><span class="badge pass">会员已解锁 · 可自定义</span></div><div class="builtin-template-grid">${templates.map((item) => `<div class="builtin-template-row ${currentIds.has(item.id) ? 'current' : ''}"><div><span>${escapeHTML(categoryLabel[item.category] || item.category)}${item.customized ? ' · <b class="builtin-custom-tag">已自定义</b>' : ''}</span><strong>${escapeHTML(item.label)}</strong><small>${currentIds.has(item.id) ? '当前使用' : escapeHTML(item.name)}</small></div><div class="form-actions"><button class="button quiet small" data-action="preview-builtin-template" data-template-id="${escapeHTML(item.id)}">查看 / 自定义</button>${item.slot === 'duration' ? '<span class="hint">规划参考</span>' : `<button class="button secondary small" data-action="use-builtin-template" data-template-id="${escapeHTML(item.id)}">${currentIds.has(item.id) ? '使用中' : (item.slot === 'seriesOutline' ? '设为大纲模板' : '用于生成')}</button>`}</div></div>`).join('')}</div></article>`;
 }
 
 function applyMembershipAccess() {
@@ -1955,15 +1978,11 @@ function renderGenerate() {
 function renderRules() {
   const project = state.project;
   if ((project.generationMode || 'api') === 'api') {
-    const row = (label, doc, action, category, optional = false) => `<div class="api-input-file"><div><strong>${label}</strong><span>${doc ? escapeHTML(doc.name) : optional ? '未选择（可不选）' : '尚未选择'}</span></div><div class="form-actions"><button class="button quiet small" data-action="${action}" ${category ? `data-rule-category="${category}"` : ''}>${doc ? '更换' : '选择'}</button>${optional && doc ? '<button class="button quiet small" data-action="ai-clear-outline">清除</button>' : ''}</div></div>`;
-    const scriptRule = aiChosenDocument('ruleDocuments', 'script');
-    const shotRule = aiChosenDocument('ruleDocuments', 'storyboard');
-    const promptRule = aiChosenDocument('ruleDocuments', 'shared');
     const outline = aiChosenDocument('referenceDocuments', 'script');
-    return `<section class="page"><div class="page-heading"><div><div class="eyebrow">API INPUTS</div><h1>API 输入文件</h1><p class="lead">每条工作流只发送下面列出的文件和你当次手输的要求。</p></div><button class="button secondary" data-view="generate">返回生成</button></div>
+    return `<section class="page"><div class="page-heading"><div><div class="eyebrow">API INPUTS</div><h1>提示词与输入文件</h1><p class="lead">每条工作流严格只发送下面选定的要求文件和你当次手输的要求；内置模板支持直接点「查看 / 自定义」修改。</p></div><button class="button secondary" data-view="generate">返回生成</button></div>
       <div class="api-input-workflows">
-        <article class="card"><h2>剧本生成</h2><p class="hint">1 份要求文件＋本集小说原文＋可选大纲＋我的要求。</p>${row('剧本要求文件', scriptRule, 'ai-replace-rule', 'script')}${row('大纲', outline, 'ai-replace-outline', '', true)}</article>
-        <article class="card"><h2>分镜＋提示词</h2><p class="hint">2 份要求文件＋本集剧本＋我的要求。</p>${row('分镜要求文件', shotRule, 'ai-replace-rule', 'storyboard')}${row('提示词要求文件', promptRule, 'ai-replace-rule', 'shared')}</article>
+        <article class="card"><h2>剧本生成</h2><p class="hint">1 份要求文件＋本集小说原文＋可选大纲＋我的要求。</p>${aiRenderRequirementRow('剧本要求文件', 'script')}<div class="api-input-file"><div><strong>附加参考大纲（可选）</strong><span>${outline ? escapeHTML(outline.name) : '未选择（默认自动读取 02 大纲）'}</span></div><div class="form-actions"><button class="button quiet small" data-action="ai-replace-outline">${outline ? '更换' : '选择'}</button>${outline ? '<button class="button quiet small" data-action="ai-clear-outline">清除</button>' : ''}</div></div></article>
+        <article class="card"><h2>分镜＋提示词</h2><p class="hint">2 份要求文件＋本集剧本＋我的要求。</p>${aiRenderRequirementRow('分镜要求文件', 'storyboard')}${aiRenderRequirementRow('提示词要求文件', 'shared')}</article>
       </div>
       <div style="margin-top:16px">${renderBuiltinTemplateLibrary()}</div>
     </section>`;
@@ -4218,6 +4237,10 @@ async function handleAppChange(event) {
     const nextEpisode = Number(event.target.value);
     if (!await selectWorkspaceEpisode(nextEpisode)) render();
   }
+  if (event.target.matches('[data-ai-template-select]') && state.project) {
+    await aiSelectBuiltinForCategory(event.target.dataset.aiTemplateSelect, event.target.value);
+    return;
+  }
   if (event.target.matches('[data-document-select]') && state.project) {
     await openFolderDocument(event.target.dataset.documentSelect, event.target.value);
   }
@@ -4386,9 +4409,20 @@ async function handleAppClick(event) {
     if (saved) showToast(`已保存授权文件：${saved.fileName}`);
     return;
   }
+  if (requestedAction === 'builtin-template-backdrop') {
+    const overlay = document.querySelector('#modal-root .builtin-template-overlay');
+    if (event.target !== overlay || button !== overlay) return;
+    state.builtinTemplatePreview = null;
+    if (state.apiBatch && !state.apiBatchMinimized) await aiRefreshPreview();
+    else closeModal();
+    if (state.builtinTemplateReturnFocus?.isConnected) state.builtinTemplateReturnFocus.focus();
+    state.builtinTemplateReturnFocus = null;
+    return;
+  }
   if (requestedAction === 'close-builtin-template') {
     state.builtinTemplatePreview = null;
-    closeModal();
+    if (state.apiBatch && !state.apiBatchMinimized) await aiRefreshPreview();
+    else closeModal();
     if(state.builtinTemplateReturnFocus?.isConnected)state.builtinTemplateReturnFocus.focus();
     state.builtinTemplateReturnFocus=null;
     return;
@@ -4399,10 +4433,47 @@ async function handleAppClick(event) {
     renderBuiltinTemplateModal();
     return;
   }
+  if (requestedAction === 'save-builtin-template' || requestedAction === 'save-and-use-builtin-template') {
+    const id = state.builtinTemplatePreview?.template?.id;
+    if (!id) return;
+    const content = document.querySelector('#builtin-template-editor')?.value ?? state.builtinTemplatePreview?.content ?? '';
+    const saved = await window.directorApi.saveBuiltinTemplate(id, content);
+    state.builtinTemplatePreview = saved;
+    state.builtinTemplates = await window.directorApi.builtinTemplates();
+    if (requestedAction === 'save-and-use-builtin-template' && state.project && saved.template?.slot) {
+      state.project.workflowTemplates = normalizeWorkflowTemplates(state.project.workflowTemplates);
+      state.project.workflowTemplates[saved.template.slot] = saved.template;
+      if (saved.template.slot === 'prompt15' || saved.template.slot === 'prompt30') {
+        state.project.workflowTemplates.promptMode = saved.template.slot === 'prompt15' ? '15' : '30';
+      }
+      const category = { script: 'script', shotlist: 'storyboard', prompt15: 'shared', prompt30: 'shared' }[saved.template.slot];
+      if (category) {
+        state.project.ruleDocuments = (state.project.ruleDocuments || []).map((doc) => doc.category === category ? { ...doc, enabled: false } : doc);
+      }
+      markDirty();
+      await saveProject({ renderAfter: false, preserveViewport: true });
+    }
+    window.DirectorUIMotion?.pulseDone?.(button, { label: '已保存' });
+    render();
+    return showToast(requestedAction === 'save-and-use-builtin-template'
+      ? `已保存自定义提示词并设为当前使用：${saved.template.label}`
+      : (saved.customized ? `已保存自定义修改：${saved.template.label}` : `正文与原版一致，已恢复原版状态：${saved.template.label}`));
+  }
+  if (requestedAction === 'reset-builtin-template') {
+    const tpl = state.builtinTemplatePreview?.template;
+    if (!tpl?.id) return;
+    if (!await window.directorConfirm(`恢复「${tpl.label}」为原版默认内容？\n\n你对这份内置提示词的自定义修改将被清除。`, { title: '恢复原版默认', confirmLabel: '恢复默认' })) return;
+    const restored = await window.directorApi.resetBuiltinTemplate(tpl.id);
+    state.builtinTemplatePreview = restored;
+    state.builtinTemplates = await window.directorApi.builtinTemplates();
+    render();
+    return showToast(`已恢复原版默认：${restored.template.label}`);
+  }
   if (requestedAction === 'copy-builtin-template') {
-    await window.directorApi.productionCopy(state.builtinTemplatePreview?.content || '');
+    const content = document.querySelector('#builtin-template-editor')?.value ?? state.builtinTemplatePreview?.content ?? '';
+    await window.directorApi.productionCopy(content);
     window.DirectorUIMotion?.pulseDone?.(button, { label: '已复制' });
-    return showToast('内置提示词已复制。');
+    return showToast('提示词内容已复制。');
   }
   if (requestedAction === 'use-builtin-template') {
     if (!state.project) return;

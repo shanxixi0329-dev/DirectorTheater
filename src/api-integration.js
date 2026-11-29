@@ -5,7 +5,7 @@ const path = require('node:path');
 const aiCore = require('./ai-core');
 const episodeSlots = require('./episode-slots');
 const { createReadOnlyProjectAgent } = require('./project-agent');
-const { builtinTemplateById } = require('./template-library');
+const { builtinTemplateById, readBuiltinTemplate } = require('./template-library');
 const { runPairPipeline } = require('./pair-pipeline');
 
 const INPUT_FOLDER = { script: '00 小说原文', shotlist: '03 剧本', pair: '03 剧本', storyboard: '04 分镜' };
@@ -81,11 +81,21 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     }
     if (doc.builtin) {
       await assertBuiltinTemplates();
-      doc = builtinTemplateById(doc.id);
-      if (!doc) throw Error('内置提示词版本不存在，请重新选择。');
+      const loaded = await readBuiltinTemplate(doc.id);
+      const displayName = `${loaded.template.label || loaded.template.name}${loaded.customized ? '（已自定义）' : ''}`;
+      return {
+        name: displayName,
+        fileName: loaded.template.name,
+        id: loaded.template.id,
+        builtin: true,
+        customized: Boolean(loaded.customized),
+        path: loaded.template.customPath || loaded.template.path,
+        chars: String(loaded.content || '').length,
+        text: `【${label}：${displayName}】\n${loaded.content}`
+      };
     }
     const content = await readTextDocument(doc.path);
-    return { name: doc.name, path: doc.path, chars: String(content || '').length,
+    return { name: doc.name, path: doc.path, builtin: false, customized: false, chars: String(content || '').length,
       text: `【${label}：${doc.name}】\n${content}` };
   }
 

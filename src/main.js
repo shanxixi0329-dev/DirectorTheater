@@ -111,7 +111,7 @@ const { createDirectorService } = require('./director-service');
 const { createAssistantService } = require('./assistant-service');
 const htmlLibrary = createHtmlLibrary();
 const { createMembershipService } = require('./membership-service');
-const { listBuiltinTemplates, builtinTemplateById, builtinDefaults, decryptTemplateFile, readBuiltinTemplate, materializeBuiltinTemplate } = require('./template-library');
+const { setCustomTemplateDir, listBuiltinTemplates, builtinTemplateById, builtinDefaults, decryptTemplateFile, readBuiltinTemplate, saveCustomBuiltinTemplate, resetCustomBuiltinTemplate, materializeBuiltinTemplate } = require('./template-library');
 const path = require('path');
 const fsSync = require('fs');
 const fs = require('fs/promises');
@@ -186,6 +186,7 @@ const projectSessions = createProjectSessionCache({ key: normalizedPath,
 app.setName('导演台剧场');
 const isolatedUserData = process.env.DIRECTOR_THEATER_QA_USER_DATA || process.env.DIRECTOR_THEATER_PREVIEW_USER_DATA;
 if (isolatedUserData) app.setPath('userData', path.resolve(isolatedUserData));
+setCustomTemplateDir(path.join(app.getPath('userData'), 'custom-builtin-templates'));
 const runtimeSupport = require('./runtime-support').createRuntimeSupport(app);
 const membershipService = createMembershipService({ app, dialog, mainWindow: () => mainWindow });
 const smokeMode = process.argv.includes('--smoke');
@@ -253,10 +254,12 @@ const automationService = createAutomationService({
     const selected = (project.ruleDocuments || []).filter(d => d.enabled !== false && d.category === category).at(-1)
       || project.workflowTemplates?.[key];
     if (!selected?.path && !selected?.builtin) return '';
-    const descriptor = selected.builtin ? builtinTemplateById(selected.id) : selected;
-    if (selected.builtin) await membershipService.assertCanUseBuiltinTemplates();
-    if (!descriptor?.path) throw Error('要求文件失效，请重新选择。');
-    return readTextDocument(descriptor.path);
+    if (selected.builtin) {
+      await membershipService.assertCanUseBuiltinTemplates();
+      return (await readBuiltinTemplate(selected.id)).content;
+    }
+    if (!selected?.path) throw Error('要求文件失效，请重新选择。');
+    return readTextDocument(selected.path);
   },
   runAssetImages: async (project, { episode, registry, options: autoOpt, onLog }) => {
     let queue;
@@ -959,7 +962,7 @@ const membershipProtectedChannels = new Set([
   'source:import', 'documents:save', 'documents:export-word', 'documents:replace-project-text',
   'assets:add', 'assets:organize-role', 'assets:import-manifest', 'assets:bind-root', 'assets:unbind-root', 'rules:import', 'rules:save-prompt-template',
   'rules:save-settings', 'references:import', 'episodes:finalize-output', 'episodes:discard-revisions',
-  'tasks:prepare', 'batches:preview', 'workflow:prepare', 'workflow:execute', 'workflow:choose-template',
+  'tasks:prepare', 'batches:preview', 'workflow:prepare', 'workflow:execute', 'workflow:choose-template', 'templates:save', 'templates:reset',
   'chatgpt:open', 'chatgpt:send', 'chatgpt:capture', 'chatgpt:archive', 'chatgpt:download-latest',
   'chatgpt:execute', 'chrome:reset', 'chrome:open-permission',
   'image:config-save',
@@ -1390,6 +1393,8 @@ async function loadAssetPromptLibrary(project, episodeNumber) {
 async function readTextDocument(filePath) {
   if (path.extname(filePath).toLowerCase() === '.dtp') {
     await membershipService.assertCanUseBuiltinTemplates();
+    const matched = listBuiltinTemplates().find((item) => path.resolve(item.path).toLowerCase() === path.resolve(filePath).toLowerCase());
+    if (matched) return (await readBuiltinTemplate(matched.id)).content;
     return decryptTemplateFile(filePath);
   }
   if (path.extname(filePath).toLowerCase() === '.docx') return normalizeDocxRawText((await getMammoth().extractRawText({ path: filePath })).value);
@@ -1415,8 +1420,10 @@ async function writeEditableDocument(filePath, content) {
 }
 
 function classifyRuleDocument(name) {
-  if (/(剧本|拆剧本|编剧)/i.test(name)) return 'script';
-  if (/(分镜|seedance|镜头|时长|提示词|检查|准则|规范)/i.test(name)) return 'storyboard';
+  const text = String(name || '');
+  if (/(seedance|视频提示词|转提示词|提示词)/i.test(text) && !/(分镜表|剧本转分镜)/i.test(text)) return 'shared';
+  if (/(剧本|拆剧本|编剧)/i.test(text) && !/(分镜|提示词)/i.test(text)) return 'script';
+  if (/(分镜|镜头)/i.test(text)) return 'storyboard';
   return 'shared';
 }
 
@@ -1498,7 +1505,7 @@ async function scanProjectFolder(project) {
   for (const ruleFile of ruleFiles.filter((file) => !referencePaths.has(file.path) && !file.path.startsWith(project.folders.promptTemplates) && file.name !== '导演台-项目记忆.txt')) {
     const existing = oldRules.get(ruleFile.path);
     scannedRules.push(existing || {
-      id: uid(), name: ruleFile.name, path: ruleFile.path, category: classifyRuleDocument(ruleFile.name), enabled: true, importedAt: ruleFile.modifiedAt
+      id: uid(), name: ruleFile.name, path: ruleFile.path, category: classifyRuleDocument(ruleFile.name), enabled: false, importedAt: ruleFile.modifiedAt
     });
   }
   project.ruleDocuments = scannedRules;
@@ -4445,6 +4452,14 @@ function installIpc() {
     await membershipService.assertCanUseBuiltinTemplates();
     return readBuiltinTemplate(id);
   });
+  registerIpcHandle('templates:save', async (_event, { id, content }) => {
+    await membershipService.assertCanUseBuiltinTemplates();
+    return saveCustomBuiltinTemplate(id, content);
+  });
+  registerIpcHandle('templates:reset', async (_event, id) => {
+    await membershipService.assertCanUseBuiltinTemplates();
+    return resetCustomBuiltinTemplate(id);
+  });
   registerIpcHandle('production:execute', async (_event,{project,task})=>{
     assertGenerationIdle();
     return keepComputerAwakeWhileWorking(()=>executeProductionTask(project,task));
@@ -5026,7 +5041,7 @@ app.whenReady().then(async () => {
   app.exit(1);
 });
 
-module.exports = { replaceProjectTextFiles, normalizeWorkflowTemplates, makeFolderMap, missingProjectFolders, assetBatches };
+module.exports = { replaceProjectTextFiles, normalizeWorkflowTemplates, classifyRuleDocument, makeFolderMap, missingProjectFolders, assetBatches };
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 

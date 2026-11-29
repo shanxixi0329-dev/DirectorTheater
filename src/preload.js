@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('directorApi', {
   builtinTemplates: () => ipcRenderer.invoke('templates:list'),
   selectBuiltinTemplate: (id) => ipcRenderer.invoke('templates:select', id),
   builtinTemplateContent: (id) => ipcRenderer.invoke('templates:read', id),
+  saveBuiltinTemplate: (id, content) => ipcRenderer.invoke('templates:save', { id, content }),
+  resetBuiltinTemplate: (id) => ipcRenderer.invoke('templates:reset', id),
   productionExecute: (project,task) => ipcRenderer.invoke('production:execute',{project,task}),
   productionJobs: project => ipcRenderer.invoke('production:jobs',project),
   productionStop: project => ipcRenderer.invoke('production:stop',project),

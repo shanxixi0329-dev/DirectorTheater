@@ -109,6 +109,101 @@ function aiChosenDocument(collection, category) {
   return (state.project?.[collection] || []).filter((doc) => doc.enabled !== false && doc.category === category).at(-1) || null;
 }
 
+function aiBuiltinTemplatesForCategory(category) {
+  if (!membershipCanUseBuiltinTemplates()) return [];
+  const all = state.builtinTemplates || [];
+  if (category === 'script') return all.filter((item) => item.category === 'script');
+  if (category === 'storyboard') return all.filter((item) => item.category === 'shotlist');
+  if (category === 'shared') return all.filter((item) => item.category === 'prompt');
+  if (category === 'outline') return all.filter((item) => item.slot === 'seriesOutline');
+  return [];
+}
+
+function aiEffectiveRequirement(category) {
+  if (category !== 'outline') {
+    const external = aiChosenDocument('ruleDocuments', category);
+    if (external) return { source: 'file', doc: external };
+  }
+  if (!membershipCanUseBuiltinTemplates()) return { source: 'none', doc: null };
+  const templates = normalizeWorkflowTemplates(state.project?.workflowTemplates);
+  const slot = category === 'script'
+    ? 'script'
+    : category === 'storyboard'
+      ? 'shotlist'
+      : category === 'shared'
+        ? (templates.promptMode === '15' ? 'prompt15' : 'prompt30')
+        : category === 'outline'
+          ? 'seriesOutline'
+          : '';
+  const picked = slot ? templates[slot] : null;
+  if (!picked?.builtin) return picked?.path ? { source: 'file', doc: picked } : { source: 'none', doc: null };
+  const live = (state.builtinTemplates || []).find((item) => item.id === picked.id) || picked;
+  return { source: 'builtin', doc: live };
+}
+
+function aiRenderRequirementRow(label, category) {
+  const active = aiEffectiveRequirement(category);
+  const builtins = aiBuiltinTemplatesForCategory(category);
+  const badge = active.source === 'builtin'
+    ? (active.doc?.customized ? '<span class="badge warn">内置 · 已自定义</span>' : '<span class="badge pass">内置模板</span>')
+    : active.source === 'file'
+      ? '<span class="badge">外部文件</span>'
+      : '<span class="badge">未选择</span>';
+  const selectControl = builtins.length
+    ? `<select class="ai-template-select" data-ai-template-select="${escapeHTML(category)}" aria-label="${escapeHTML(label)}">
+        ${active.source === 'file' ? `<option value="__external__" selected>外部文件：${escapeHTML(active.doc?.name || '')}</option>` : ''}
+        ${builtins.map((item) => `<option value="${escapeHTML(item.id)}" ${active.source === 'builtin' && active.doc?.id === item.id ? 'selected' : ''}>${escapeHTML(item.label)}${item.customized ? '（已自定义）' : ''}</option>`).join('')}
+      </select>`
+    : `<span class="ai-template-file-name">${active.doc ? escapeHTML(active.doc.label || active.doc.name) : '尚未选择'}</span>`;
+  return `<div class="api-input-file ai-template-row">
+    <div class="ai-template-info">
+      <div class="ai-template-head"><strong>${escapeHTML(label)}</strong>${badge}</div>
+      ${selectControl}
+    </div>
+    <div class="form-actions">
+      ${active.source === 'builtin' && active.doc?.id ? `<button class="button quiet small" data-action="preview-builtin-template" data-template-id="${escapeHTML(active.doc.id)}">查看 / 自定义</button>` : ''}
+      <button class="button quiet small" data-action="ai-replace-rule" data-rule-category="${escapeHTML(category)}">选外部文件</button>
+      ${active.source === 'file' && builtins.length ? `<button class="button quiet small" data-action="ai-use-default-builtin" data-rule-category="${escapeHTML(category)}">切回内置</button>` : ''}
+    </div>
+  </div>`;
+}
+
+async function aiSelectBuiltinForCategory(category, templateId) {
+  if (!state.project || !templateId || templateId === '__external__') return;
+  const selected = await window.directorApi.selectBuiltinTemplate(templateId);
+  state.project.workflowTemplates = normalizeWorkflowTemplates(state.project.workflowTemplates);
+  state.project.workflowTemplates[selected.slot] = selected;
+  if (selected.slot === 'prompt15' || selected.slot === 'prompt30') {
+    state.project.workflowTemplates.promptMode = selected.slot === 'prompt15' ? '15' : '30';
+  }
+  if (category && category !== 'outline') {
+    state.project.ruleDocuments = (state.project.ruleDocuments || []).map((doc) =>
+      doc.category === category ? { ...doc, enabled: false } : doc);
+  }
+  markDirty();
+  await saveProject({ renderAfter: false, preserveViewport: true });
+  showToast(`已切换为：${selected.label}${selected.customized ? '（已自定义）' : ''}`);
+  if (state.apiBatch) await aiRefreshPreview();
+  else render();
+}
+
+async function aiUseDefaultBuiltin(category) {
+  if (!state.project || !category) return;
+  state.project.ruleDocuments = (state.project.ruleDocuments || []).map((doc) =>
+    doc.category === category ? { ...doc, enabled: false } : doc);
+  state.project.workflowTemplates = normalizeWorkflowTemplates(state.project.workflowTemplates);
+  markDirty();
+  await saveProject({ renderAfter: false, preserveViewport: true });
+  const active = aiEffectiveRequirement(category);
+  showToast(active.doc ? `已切回内置模板：${active.doc.label || active.doc.name}` : '已取消外部文件覆盖。');
+  if (state.apiBatch) await aiRefreshPreview();
+  else render();
+}
+
+window.aiEffectiveRequirement = aiEffectiveRequirement;
+window.aiRenderRequirementRow = aiRenderRequirementRow;
+window.aiSelectBuiltinForCategory = aiSelectBuiltinForCategory;
+
 /* ------------------------------------------------------------------ *
  * 「AI 直连」设置页
  * ------------------------------------------------------------------ */
@@ -125,15 +220,8 @@ function renderAiPanel(embedded = false) {
       ? `连通成功：接口实际返回 <strong>${escapeHTML(state.aiTestResult.modelLabel || aiModelLabel(state.aiTestResult.responseModel || state.aiTestResult.model || ''))}</strong> · ${state.aiTestResult.ms} ms`
       : `连通失败：${escapeHTML(state.aiTestResult.reason || '')}`}</div>`
     : '';
-  const templates = normalizeWorkflowTemplates(state.project?.workflowTemplates);
-  const builtinAllowed = membershipCanUseBuiltinTemplates();
-  const usable = (doc) => doc?.builtin && !builtinAllowed ? null : doc;
-  const scriptRule = aiChosenDocument('ruleDocuments', 'script') || usable(templates.script);
-  const shotRule = aiChosenDocument('ruleDocuments', 'storyboard') || usable(templates.shotlist);
-  const promptRule = aiChosenDocument('ruleDocuments', 'shared') || usable(templates.promptMode === '15' ? templates.prompt15 : templates.prompt30);
   const outlineName = state.project?.activeFiles?.outline?.split(/[\\/]/).at(-1)
     || (state.project?.outline?.content?.trim() ? `第${directorEpisodeSlots.label(state.project, state.project.currentEpisode)}集大纲（未保存）` : '本集尚未填写');
-  const fileRow = (label, doc, action, category, optional = false) => `<div class="api-input-file"><div><strong>${label}</strong><span>${doc ? escapeHTML(doc.name) : optional ? '未选择（可不选）' : '尚未选择'}</span></div><div class="form-actions"><button class="button quiet small" data-action="${action}" ${category ? `data-rule-category="${category}"` : ''}>${doc ? '更换' : '选择'}</button>${optional && doc ? '<button class="button quiet small" data-action="ai-clear-outline">清除</button>' : ''}</div></div>`;
 
   return `<div class="api-panel ${embedded ? 'embedded' : ''}">
     ${embedded ? '' : '<div class="page-head"><div><div class="eyebrow">LLM API · DIRECT</div><h1>API 生成</h1><p>选择服务商和模型，再按下面两套固定输入生成。</p></div></div>'}
@@ -156,10 +244,10 @@ function renderAiPanel(embedded = false) {
       <div class="form-actions" style="margin-top:14px"><button class="button" data-action="ai-save-config">保存配置</button><button class="button secondary" data-action="ai-test">测试连接</button></div>
     </article>
     <article class="card" style="margin-top:16px">
-      <div class="card-title"><h2>API 输入文件</h2><span class="badge">实际读取资料可在执行记录查看</span></div>
+      <div class="card-title"><h2>当前使用的提示词与输入</h2><span class="badge">可直接切换或自定义修改</span></div>
       <div class="api-input-workflows">
-        <section><h3>剧本生成</h3><p class="hint">1 份要求文件＋本集大纲＋本集小说原文＋你在生成窗口手输的要求。</p>${fileRow('剧本要求文件', scriptRule, 'ai-replace-rule', 'script')}<div class="api-input-file"><div><strong>本集大纲</strong><span>${escapeHTML(outlineName)}</span></div><button class="button quiet small" data-view="outline">查看与编辑</button></div></section>
-        <section><h3>分镜＋提示词</h3><p class="hint">逐集分两步：先用分镜要求生成并保存分镜，再用提示词要求和本轮分镜生成提示词。</p>${fileRow('分镜要求文件', shotRule, 'ai-replace-rule', 'storyboard')}${fileRow('提示词要求文件', promptRule, 'ai-replace-rule', 'shared')}</section>
+        <section><h3>剧本生成</h3><p class="hint">1 份要求文件＋本集大纲＋本集小说原文＋你在生成窗口手输的要求。</p>${aiRenderRequirementRow('剧本要求文件', 'script')}<div class="api-input-file"><div><strong>本集大纲</strong><span>${escapeHTML(outlineName)}</span></div><button class="button quiet small" data-view="outline">查看与编辑</button></div></section>
+        <section><h3>分镜＋提示词</h3><p class="hint">逐集分两步：先用分镜要求生成并保存分镜，再用提示词要求和本轮分镜生成提示词。</p>${aiRenderRequirementRow('分镜要求文件', 'storyboard')}${aiRenderRequirementRow('提示词要求文件', 'shared')}</section>
       </div>
     </article>
   </div>`;
@@ -473,9 +561,20 @@ function renderApiBatchModal() {
   const resumed = draft.fresh === false
     ? `<div class="notice" style="margin-top:12px">已读取断点：原任务完成 ${draft.checkpointCompleted?.length || 0} 集，本次范围内已完成 ${checkpointCompleted.length} 集、剩余 ${pendingCount} 集。可继续未完成部分，也可重新生成当前所选范围；重新生成前会自动备份已有成品。</div>`
     : '';
+  const batchTemplatesHtml = draft.kind === 'script'
+    ? aiRenderRequirementRow('本轮剧本提示词', 'script')
+    : draft.kind === 'shotlist'
+      ? aiRenderRequirementRow('本轮分镜提示词', 'storyboard')
+      : draft.kind === 'storyboard'
+        ? aiRenderRequirementRow('本轮视频提示词', 'shared')
+        : `${aiRenderRequirementRow('① 分镜提示词', 'storyboard')}${aiRenderRequirementRow('② 视频提示词', 'shared')}`;
   modalRoot.innerHTML = `<div class="modal-overlay batch-overlay"><div class="modal batch-modal">
     <div class="modal-head"><div><div class="eyebrow">AI DIRECT BATCH</div><h2>批量生成${label}</h2></div>${running ? '' : '<button class="modal-close" data-action="ai-batch-close">×</button>'}</div>
     <p class="hint">输出目录：${AI_BATCH_KIND_OUTPUT[draft.kind]} · 模型：${escapeHTML(aiModelLabel(runner.model))}</p>
+    <div class="batch-template-strip">
+      <div class="batch-template-strip-head"><strong>本次应用的提示词模板</strong><span class="hint">切换或自定义后会立即更新下方发送预览</span></div>
+      ${batchTemplatesHtml}
+    </div>
     <div class="form-grid">
       <div class="field"><label>开始集</label><select id="api-batch-start">${aiEpisodeRange(state.project).map((n) => `<option value="${n}" ${Number(draft.start) === n ? 'selected' : ''}>第 ${aiEpisodeLabel(n)} 集</option>`).join('')}</select></div>
       <div class="field"><label>结束集</label><select id="api-batch-end">${aiEpisodeRange(state.project).map((n) => `<option value="${n}" ${Number(draft.end) === n ? 'selected' : ''}>第 ${aiEpisodeLabel(n)} 集</option>`).join('')}</select></div>
@@ -975,8 +1074,10 @@ async function aiReplaceRequirement(category) {
     doc.category === category ? { ...doc, enabled: false } : doc);
   state.project.ruleDocuments.push(...imported.map((doc) => ({ ...doc, enabled: doc.id === chosen.id })));
   markDirty();
-  await saveProject({ preserveViewport: true });
-  showToast(`已选择：${chosen.name}`);
+  await saveProject({ renderAfter: false, preserveViewport: true });
+  showToast(`已选择外部文件：${chosen.name}`);
+  if (state.apiBatch) await aiRefreshPreview();
+  else render();
 }
 
 async function aiReplaceOutline() {
@@ -1005,6 +1106,7 @@ async function handleAiAction(action, button) {
     case 'ai-save-config': await aiSaveConfig(); return true;
     case 'ai-test': await aiTestConnection(); return true;
     case 'ai-replace-rule': await aiReplaceRequirement(button.dataset.ruleCategory); return true;
+    case 'ai-use-default-builtin': await aiUseDefaultBuiltin(button.dataset.ruleCategory); return true;
     case 'ai-replace-outline': await aiReplaceOutline(); return true;
     case 'ai-clear-outline': await aiClearOutline(); return true;
     case 'ai-save-checks': await aiSaveChecks(); return true;

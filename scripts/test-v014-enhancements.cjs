@@ -9,6 +9,8 @@ const aiCore = require('../src/ai-core');
 const { extractLicenseToken } = require('../src/membership-service');
 const { buildQueueFromAssetsRegistry } = require('../src/codex-queue-service');
 const { createAutomationService } = require('../src/automation-service');
+const { CATALOG } = require('../src/template-library');
+const { createApiService } = require('../src/api-integration');
 
 test('extractLicenseToken extracts DT1 token embedded inside WeChat chat text', () => {
   const sample = 'DT1.eyJwcm9kdWN0IjoiZGlyZWN0b3ItdGhlYXRlciJ9.abc123_-XYZ';
@@ -93,6 +95,90 @@ test('automation-service runs assetImages stage and invokes runAssetImages hook'
     assert.equal(calls[0].episode, 1);
     assert.equal(calls[0].options.imageProvider, 'magpie');
     assert.equal(calls[0].options.imageModel, 'codex/gpt-image-2');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('template-library defaults vertical 9:16 shotlist and supports custom save/override/reset', async () => {
+  const shotDefault = CATALOG.find(item => item.category === 'shotlist' && item.default);
+  assert.equal(shotDefault?.id, 'shotlist-9.16');
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dt-tpl-custom-'));
+  const customDir = path.join(tmpRoot, 'custom');
+  const fakeSrcDir = path.join(tmpRoot, 'src');
+  const fakeTplDir = path.join(fakeSrcDir, 'templates');
+  try {
+    await fs.mkdir(fakeTplDir, { recursive: true });
+    await fs.copyFile(path.join(__dirname, '../src/template-library.js'), path.join(fakeSrcDir, 'template-library.js'));
+    const crypto = require('node:crypto');
+    const key = crypto.randomBytes(32);
+    await fs.writeFile(path.join(fakeTplDir, '.key'), key.toString('hex'), 'utf8');
+    const factoryText = '# 原版测试剧本提示词\n严格遵循默认结构。';
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(factoryText, 'utf8'), cipher.final()]);
+    const payload = Buffer.concat([Buffer.from('DTP1', 'ascii'), iv, cipher.getAuthTag(), encrypted]);
+    const scriptEntry = CATALOG.find(item => item.id === 'script-6.0');
+    await fs.writeFile(path.join(fakeTplDir, `${scriptEntry.fileName}.dtp`), payload);
+
+    const tplLib = require(path.join(fakeSrcDir, 'template-library.js'));
+    tplLib.setCustomTemplateDir(customDir);
+    const initial = await tplLib.readBuiltinTemplate('script-6.0');
+    assert.equal(initial.customized, false);
+    assert.equal(initial.content, factoryText);
+
+    const editedText = '# 我自定义的剧本提示词\n每集必须控制在180秒以内。';
+    const saved = await tplLib.saveCustomBuiltinTemplate('script-6.0', editedText);
+    assert.equal(saved.customized, true);
+    assert.equal(saved.content, editedText);
+
+    const reloaded = await tplLib.readBuiltinTemplate('script-6.0');
+    assert.equal(reloaded.customized, true);
+    assert.equal(reloaded.content, editedText);
+    assert.equal(reloaded.originalContent, factoryText);
+    assert.equal(tplLib.listBuiltinTemplates().find(x => x.id === 'script-6.0')?.customized, true);
+
+    const reset = await tplLib.resetCustomBuiltinTemplate('script-6.0');
+    assert.equal(reset.customized, false);
+    assert.equal(reset.content, factoryText);
+    assert.equal(tplLib.listBuiltinTemplates().find(x => x.id === 'script-6.0')?.customized, false);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('api-integration ignores disabled ruleDocuments and respects enabled explicit choice', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dt-api-rules-'));
+  try {
+    await fs.mkdir(path.join(root, '00 小说原文'), { recursive: true });
+    await fs.mkdir(path.join(root, '07 AI规则与记忆'), { recursive: true });
+    await fs.writeFile(path.join(root, '00 小说原文', '1集.txt'), '第1章 测试原文内容。', 'utf8');
+    const junkRule = path.join(root, '07 AI规则与记忆', '随便放的杂项笔记.txt');
+    const chosenRule = path.join(root, '07 AI规则与记忆', '我的剧本规范.txt');
+    await fs.writeFile(junkRule, '这是杂项笔记，不应该被自动当成提示词。', 'utf8');
+    await fs.writeFile(chosenRule, '这是明确选中的剧本规范。', 'utf8');
+
+    const svc = createApiService({
+      readTextDocument: f => fs.readFile(f, 'utf8'),
+      archiveReply: async () => ({}),
+      onEvent: () => {}
+    });
+    const project = {
+      title: '规则测试项目',
+      projectPath: root,
+      currentEpisode: 1,
+      episodes: [{ number: 1 }],
+      ruleDocuments: [
+        { id: 'r1', name: '我的剧本规范.txt', path: chosenRule, category: 'script', enabled: true },
+        { id: 'r2', name: '随便放的杂项笔记.txt', path: junkRule, category: 'script', enabled: false }
+      ],
+      workflowTemplates: {}
+    };
+    const preview = await svc.preview(project, 'script', 1, '', true);
+    assert.deepEqual(preview.ruleNames, ['我的剧本规范.txt']);
+    assert.ok(preview.system.includes('这是明确选中的剧本规范。'));
+    assert.ok(!preview.system.includes('这是杂项笔记'));
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
