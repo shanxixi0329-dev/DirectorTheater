@@ -7,7 +7,7 @@
 **面向短剧与 AI 漫剧制作人员的 Windows 桌面工作台——从改稿到审片，专注这一集。**
 
 [![官网与在线演示](https://img.shields.io/badge/官网与在线演示-立即访问-d99445?style=for-the-badge)](https://director-theater-share.shanxixi0329.chatgpt.site/#demo)
-[![最新版本](https://img.shields.io/badge/Windows%20x64-V0.1.14-1f6a5c?style=for-the-badge)](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)
+[![源码版本](https://img.shields.io/badge/源码-V0.1.15-1f6a5c?style=for-the-badge)](CHANGELOG.md)
 [![免费试用](https://img.shields.io/badge/公开版-7%20天编辑试用-2d3748?style=for-the-badge)](docs/activation.md)
 
 [官网与视频演示](https://director-theater-share.shanxixi0329.chatgpt.site/#demo) · [下载 Windows x64 安装包](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest) · [图文上手](docs/quickstart.md) · [会员激活](docs/activation.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [隐私说明](PRIVACY.md)

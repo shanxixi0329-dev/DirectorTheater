@@ -1289,7 +1289,7 @@ function renderMembershipModal() {
     </section>` : ''}
   </div>`;
   modalRoot.innerHTML = `<div class="modal-overlay membership-overlay"><div class="modal membership-modal">
-        <div class="modal-head"><div><div class="eyebrow">MEMBERSHIP · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.14')}</div><h2>导演台剧场会员中心</h2></div><button class="modal-close" data-action="close-membership">×</button></div>
+        <div class="modal-head"><div><div class="eyebrow">MEMBERSHIP · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.15')}</div><h2>导演台剧场会员中心</h2></div><button class="modal-close" data-action="close-membership">×</button></div>
     <section class="membership-current ${member.active ? 'active' : 'expired'}"><div><span>当前身份</span><strong>${escapeHTML(member.planLabel || '读取中')}</strong><small>${escapeHTML(member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`))}</small></div><span class="membership-state">${member.canEdit ? '可编辑' : '只读'}</span></section>
     ${tabBar}
     ${activeTab === 'issuer' ? issuerView : activateView}
@@ -1443,7 +1443,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.14')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.15')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
