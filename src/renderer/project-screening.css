@@ -1,0 +1,16 @@
+.screening-page { max-width: 1080px; }
+.screening-header { margin-bottom: 24px; }
+.screening-header .hint { overflow-wrap: anywhere; }
+.screening-section { border-top: 1px solid var(--line); padding: 16px 0 20px; }
+.screening-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.screening-heading h2 { margin: 0; font-size: 16px; }
+.screening-source-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.screening-source-row select { flex: 1 1 240px; min-width: 0; max-width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--input-bg, var(--panel)); }
+.screening-message { margin: 8px 0 0; overflow-wrap: anywhere; }
+.screening-history { list-style: none; margin: 0; padding: 0; }
+.screening-run { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 11px 0; }
+.screening-run + .screening-run { border-top: 1px solid var(--line); }
+.screening-run > div:first-child { flex: 1 1 200px; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.screening-run .hint { font-variant-numeric: tabular-nums; }
+.screening-run .form-actions { flex-wrap: wrap; margin: 0; }
+.project-welcome .screening-intake { margin-top: 14px; }

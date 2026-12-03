@@ -5,7 +5,7 @@ const appVersion = require('../package.json').version;
 const appIndexFile = path.join(__dirname, 'renderer/index.html');
 const appIndexUrl = pathToFileURL(appIndexFile).href;
 const labels = {
-  'director-home': '制作总览', 'shot-studio': '镜头工作台', automation: '自动制作', generate: '生成', project: '项目文件',
+  'director-home': '制作总览', 'project-screening': '项目初审', 'shot-studio': '镜头工作台', automation: '自动制作', generate: '生成', project: '项目文件',
   outline: '大纲', script: '剧本', shotlist: '分镜', storyboard: '提示词', 'quality-center': '检查与优化',
   assets: '素材', 'html-relationships': '人物关系网', 'html-assets': '素材可视化', 'html-post': '后期剪辑可视化',
   'html-other': '其他 HTML 资料', review: '审片', 'review-notes': '审片意见', rules: '规则与设置',

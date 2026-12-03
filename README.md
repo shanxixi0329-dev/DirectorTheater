@@ -122,6 +122,12 @@ npm start
 
 运行 `npm run package:win` 可生成本地测试用 Windows 安装程序（输出位于 `installer-output/`）；正式签名发布请使用 `npm run package:win:signed`，详见 [Windows 签名发布说明](docs/windows-release.md)。
 
+### 项目初审组件
+
+「项目初审」可使用本机的短剧二审 Windows 程序。使用 Python 3.12 运行 `scripts/build-project-screening.py <短剧二审.exe> <导演台 resources 下的新 project-screening 目录>`。脚本会核对兼容版本，生成本机启动组件并复制同目录下的红线规则与行情库。短剧二审程序及其数据由使用者提供，运行初审的电脑需各自准备组件。
+
+从欢迎页选「新来稿初审」可带着来稿建项，已有项目可从侧栏打开「项目初审」。每轮采用打开小程序时的来稿快照，初审报告和分季规划随项目保存在 `08 项目初审`。模型和密钥在短剧二审窗口中配置。
+
 ## 跨电脑同步
 
 本仓库用于源码与版本管理。另一台电脑可通过 `git clone` / `git pull` 同步源码，普通用户直接到 [Releases](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest) 下载安装包即可。

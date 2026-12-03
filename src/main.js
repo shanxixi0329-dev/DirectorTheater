@@ -132,6 +132,14 @@ const windowTaskChannels = new Set(['chatgpt:execute', 'workflow:execute', 'ai:b
 const ipcWindowContext = new (require('node:async_hooks').AsyncLocalStorage)();
 const activeWorkspaceWindow = () => workspaceWindows?.get(ipcWindowContext.getStore()?.sender)?.win || mainWindow;
 const broadcastWorkspace = (channel, payload, except) => workspaceWindows?.broadcast(channel, payload, except);
+const projectScreening = require('./project-screening').createProjectScreening({
+  runtimeDirectory: path.join(process.resourcesPath, 'project-screening'),
+  originalDirectory: projectPath => makeFolderMap(projectPath).source,
+  readDocument: readTextDocument,
+  writeAtomic: writeFileAtomically,
+  openPath: file => shell.openPath(file),
+  onChanged: projectPath => broadcastWorkspace('workspace:changed', { type: 'project-screening', projectPath })
+});
 function sendWorkspaceTaskEvent(channel, event) {
   const win = activeWorkspaceWindow();
   if (win && !win.isDestroyed()) win.webContents.send(channel, event);
@@ -968,8 +976,14 @@ const membershipProtectedChannels = new Set([
   'image:config-save',
   'asset-batch:create', 'asset-batch:run', 'asset-batch:accept', 'asset-batch:accept-many', 'asset-batch:adopt', 'asset-batch:retry', 'asset-batch:retry-deferred', 'asset-batch:publish', 'asset-batch:pause', 'codex-queue:prepare', 'codex-queue:prepare-ai', 'codex-queue:build-from-registry',
   'ai:save-config', 'ai:test', 'ai:batch', 'ai:clear-batch-state', 'ai:preview-messages'
-  , 'review:act', 'review:choose-folder'
+  , 'review:act', 'review:choose-folder', 'project-screening:import', 'project-screening:start'
 ]);
+
+function registeredScreeningProject(projectPath) {
+  const project = typeof projectPath === 'string' && store.projects.find(item => normalizedPath(item.projectPath) === normalizedPath(projectPath));
+  if (!project?.projectPath) throw new Error('请先在导演台打开这个项目。');
+  return project;
+}
 
 function registerIpcHandle(channel, handler) {
   ipcMain.handle(channel, async (...args) => {
@@ -4401,6 +4415,17 @@ function installIpc() {
   registerIpcHandle('quality:apply', (_event,{project,id}) => {assertGenerationIdle();return qualityService.apply(project,id);});
   registerIpcHandle('quality:undo', (_event,{project,id}) => {assertGenerationIdle();return qualityService.undo(project,id);});
   registerIpcHandle('quality:cancel', () => qualityService.cancel());
+  registerIpcHandle('project-screening:load', (_event, projectPath) => projectScreening.load(registeredScreeningProject(projectPath).projectPath));
+  registerIpcHandle('project-screening:import', async (_event, projectPath) => {
+    const project = registeredScreeningProject(projectPath);
+    const result = await dialog.showOpenDialog(activeWorkspaceWindow(), {
+      title: '导入待初审来稿', defaultPath: project.projectPath, properties: ['openFile'],
+      filters: [{ name: 'TXT、Markdown 与 Word', extensions: ['txt', 'md', 'markdown', 'docx'] }]
+    });
+    return result.canceled ? null : projectScreening.importSource(project.projectPath, result.filePaths[0]);
+  });
+  registerIpcHandle('project-screening:start', (_event, { projectPath, sourceId }) => projectScreening.start(registeredScreeningProject(projectPath), sourceId));
+  registerIpcHandle('project-screening:open', (_event, { projectPath, runId, target }) => projectScreening.open(registeredScreeningProject(projectPath).projectPath, runId, target));
   registerIpcHandle('review:load', (_event, project) => reviewService.load(project));
   registerIpcHandle('review:act', async (_event, { project, input }) => {
     if(input.action==='note'&&input.shotId){const db=await reviewService.load(project),video=db.videos.find(v=>v.id===input.videoId);if(video?.episode==null)throw Error('先为视频指定集数。');const snapshot=await directorService.snapshot({...project,currentEpisode:video.episode});const shot=snapshot.shots.find(s=>s.id===input.shotId);if(!shot)throw Error('对应镜头已变化，请重新选择，或取消镜头绑定。');input={...input,shotLabel:shot.label,shotFile:snapshot.files.shotlist.path};}
@@ -4551,9 +4576,9 @@ function installIpc() {
     });
     return result.canceled ? null : result.filePaths[0];
   });
-  registerIpcHandle('projects:choose-seed-file', async () => {
+  registerIpcHandle('projects:choose-seed-file', async (_event, purpose) => {
     const result = await dialog.showOpenDialog(activeWorkspaceWindow(), {
-      title: '选择原文、大纲或剧本文件',
+      title: purpose === 'project-screening' ? '选择新项目的待审来稿' : '选择原文、大纲或剧本文件',
       filters: [{ name: 'TXT、Markdown 与 Word', extensions: ['txt', 'md', 'markdown', 'docx'] }],
       properties: ['openFile']
     });

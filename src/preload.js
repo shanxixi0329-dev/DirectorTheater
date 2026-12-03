@@ -54,6 +54,10 @@ contextBridge.exposeInMainWorld('directorApi', {
     ipcRenderer.on('automation:event',listener);
     return () => ipcRenderer.removeListener('automation:event',listener);
   },
+  projectScreeningLoad: projectPath => ipcRenderer.invoke('project-screening:load', projectPath),
+  projectScreeningImport: projectPath => ipcRenderer.invoke('project-screening:import', projectPath),
+  projectScreeningStart: (projectPath, sourceId) => ipcRenderer.invoke('project-screening:start', { projectPath, sourceId }),
+  projectScreeningOpen: (projectPath, runId, target) => ipcRenderer.invoke('project-screening:open', { projectPath, runId, target }),
   reviewLoad: (project) => ipcRenderer.invoke('review:load', project),
   reviewAct: (project, input) => ipcRenderer.invoke('review:act', { project, input }),
   reviewChooseFolder: (project) => ipcRenderer.invoke('review:choose-folder', project),
@@ -87,7 +91,7 @@ contextBridge.exposeInMainWorld('directorApi', {
   projectStoreStatus: () => ipcRenderer.invoke('projects:store-status'),
   createProject: (input) => ipcRenderer.invoke('projects:create', input),
   chooseProjectParent: () => ipcRenderer.invoke('projects:choose-parent'),
-  chooseProjectSeedFile: () => ipcRenderer.invoke('projects:choose-seed-file'),
+  chooseProjectSeedFile: purpose => ipcRenderer.invoke('projects:choose-seed-file', purpose),
   adoptProjectFolder: () => ipcRenderer.invoke('projects:adopt-folder'),
   openProjectFolder: (projectPath) => ipcRenderer.invoke('projects:open', projectPath),
   rescanProject: (project) => ipcRenderer.invoke('projects:rescan', project),

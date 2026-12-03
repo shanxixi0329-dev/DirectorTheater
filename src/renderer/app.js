@@ -151,6 +151,11 @@ const directorUI=window.createDirectorUI({project:()=>state.project,view:()=>sta
 }});
 const htmlLibraryUI = window.createHtmlLibraryUI({project:()=>state.project,view:()=>state.view,api:window.directorApi,toast:message=>showToast(message)});
 
+const projectScreeningUI = window.createProjectScreeningUI({
+  api: window.directorApi, project: () => state.project, view: () => state.view,
+  escape: value => escapeHTML(value), canEdit: () => membershipCanEdit(), toast: message => showToast(message)
+});
+
 const reviewUI = window.createReviewUI({ project: () => state.project, view: () => state.view, api: window.directorApi,
   canEdit: () => membershipCanEdit(), render: () => render(), toast: (message) => showToast(message),
   label: (key) => directorEpisodeSlots.label(state.project, key),
@@ -227,6 +232,7 @@ let sidebarResizeSession = null;
 
 const views = [
   ['director-home', '制作总览'],
+  ['project-screening', '项目初审'],
   ['shot-studio', '镜头工作台'],
   ['generate', '生成'],
   ['automation', '自动制作'],
@@ -1134,6 +1140,7 @@ function setPath(object, dottedPath, value) {
 const membershipCanEdit = () => state.membership?.canEdit === true;
 const membershipCanUseBuiltinTemplates = () => state.membership?.canUseBuiltinTemplates === true;
 const membershipSafeActions = new Set([
+  'screening-refresh', 'screening-report', 'screening-adaptation', 'screening-folder',
   'html-select', 'html-refresh', 'html-reload', 'html-fullscreen', 'html-choose', 'html-files-toggle',
   'open-membership', 'close-membership', 'membership-activate', 'membership-import',
   'membership-copy-machine', 'membership-paste-activate', 'membership-remove-license',
@@ -1448,7 +1455,7 @@ function renderShell(content, { liveEditor = null } = {}) {
       <main class="main">
         ${membershipBanner}
         <div class="topbar">
-          <div class="topbar-row"><select class="project-select" id="project-switch" aria-label="切换最近项目" title="${escapeHTML(state.project?.projectPath || '选择最近项目')}"><option value="">选择项目</option>${projectOptions}</select><div class="top-actions"><span id="workspace-save-state" role="status" aria-live="polite">${renderSaveState()}</span><button class="button secondary small" data-action="open-projects">打开项目</button><button class="button secondary small" data-action="new-project">新建</button><button class="membership-chip ${state.membership?.canEdit ? 'active' : 'expired'}" data-action="open-membership">${escapeHTML(membershipStatusText())}</button>${themeSwitcher}<button class="button secondary small" data-action="assistant-open">导演助手</button><button class="button small" data-view="generate" ${state.project ? '' : 'disabled'}>生成</button></div></div>
+          <div class="topbar-row"><select class="project-select" id="project-switch" aria-label="切换最近项目" title="${escapeHTML(state.project?.projectPath || '选择最近项目')}"><option value="">选择项目</option>${projectOptions}</select><div class="top-actions"><span id="workspace-save-state" role="status" aria-live="polite">${renderSaveState()}</span><button class="button secondary small" data-action="open-projects">打开项目</button><button class="button secondary small" data-action="new-project">新建</button>${state.project ? '<button class="button secondary small" data-action="new-project-screening">新来稿初审</button>' : ''}<button class="membership-chip ${state.membership?.canEdit ? 'active' : 'expired'}" data-action="open-membership">${escapeHTML(membershipStatusText())}</button>${themeSwitcher}<button class="button secondary small" data-action="assistant-open">导演助手</button><button class="button small" data-view="generate" ${state.project ? '' : 'disabled'}>生成</button></div></div>
           ${workspaceUI.renderBar()}
           ${episodeRail}
           <div id="project-switch-status" class="project-switch-status" role="status" aria-live="polite" hidden></div>
@@ -1483,8 +1490,9 @@ function updateProjectSwitchStatus() {
 }
 
 function renderEmpty() {
-  renderShell(`<section class="page project-welcome"><div class="eyebrow">开始创作</div><h1>选择一种开始方式</h1><p class="lead">已有完整项目就打开文件夹；只有原文或剧本文件也可以直接开始。新建项目时，资料和集数都能稍后补充。</p><div class="project-entry-grid"><button class="project-entry" data-action="adopt-folder"><span class="project-entry-icon">01</span><strong>打开已有项目</strong><span>选择项目根文件夹，自动识别原文、大纲、剧本和分镜。</span></button><button class="project-entry" data-action="new-project-from-file"><span class="project-entry-icon">02</span><strong>从一个文件开始</strong><span>先选 TXT、Markdown 或 Word，再一步步建立项目。</span></button><button class="project-entry" data-action="new-project"><span class="project-entry-icon">03</span><strong>从空白开始</strong><span>只填项目名称即可建立；其他步骤都可以跳过。</span></button></div>${state.projects.length ? `<div class="recent-projects"><h2>最近打开</h2>${state.projects.slice(0, 6).map((project) => `<button data-action="select-recent-project" data-project-id="${escapeHTML(project.id)}"><strong>${escapeHTML(project.title)}</strong><span>${escapeHTML(project.projectPath || '')}</span></button>`).join('')}</div>` : ''}</section>`);
+  renderShell(`<section class="page project-welcome"><div class="eyebrow">开始创作</div><h1>选择一种开始方式</h1><p class="lead">已有完整项目就打开文件夹；只有原文或剧本文件也可以直接开始。新建项目时，资料和集数都能稍后补充。</p><div class="project-entry-grid"><button class="project-entry" data-action="adopt-folder"><span class="project-entry-icon">01</span><strong>打开已有项目</strong><span>选择项目根文件夹，自动识别原文、大纲、剧本和分镜。</span></button><button class="project-entry" data-action="new-project-from-file"><span class="project-entry-icon">02</span><strong>从一个文件开始</strong><span>先选 TXT、Markdown 或 Word，再一步步建立项目。</span></button><button class="project-entry" data-action="new-project"><span class="project-entry-icon">03</span><strong>从空白开始</strong><span>只填项目名称即可建立；其他步骤都可以跳过。</span></button></div><button class="button secondary screening-intake" data-action="new-project-screening">新来稿初审</button>${state.projects.length ? `<div class="recent-projects"><h2>最近打开</h2>${state.projects.slice(0, 6).map((project) => `<button data-action="select-recent-project" data-project-id="${escapeHTML(project.id)}"><strong>${escapeHTML(project.title)}</strong><span>${escapeHTML(project.projectPath || '')}</span></button>`).join('')}</div>` : ''}</section>`);
   workspaceUI.afterRender();
+  projectScreeningUI.afterRender();
   assistantUI.afterRender();
   window.DirectorUIMotion?.afterRender(state.project ? state.view : 'welcome');
   observeTopbar();
@@ -3090,12 +3098,12 @@ async function captureCurrentEpisodeAttachment(kind) {
   await captureTask(task);
 }
 
-function createProjectModal(seedFile = null) {
+function createProjectModal(seedFile = null, { screening = false } = {}) {
   state.projectChooserOpen = false;
   state.projectWizard = {
     step: 0, title: seedFile?.name?.replace(/\.(txt|md|markdown|docx)$/i, '').replace(/^\d+[_\s-]*/, '') || '',
     parentPath: '', seedFiles: seedFile ? { source: seedFile.path } : {},
-    genre: '动漫微短剧', startEpisode: 1, totalEpisodes: 1, targetDuration: 120
+    genre: '动漫微短剧', startEpisode: 1, totalEpisodes: 1, targetDuration: 120, screening
   };
   renderProjectWizard();
 }
@@ -3166,8 +3174,12 @@ function renderProjectWizard() {
     : draft.step === 1
       ? `<p class="hint">已有文件可直接带入项目；软件会复制到对应目录，原文件保留。三项都可以跳过，稍后再导入。</p><div class="wizard-file-list">${fileRow('source', '小说原文', 'TXT、Markdown 或 Word')}${fileRow('outline', '分集大纲', '可选，之后可在编辑页补充')}${fileRow('script', '现有剧本', '可选，之后可生成或编辑')}</div>`
       : `<p class="hint">按当前作品填写；不确定时保持默认值，建好后仍可调整。</p><div class="form-grid"><div class="field wide"><label for="new-project-genre">作品类型</label><input id="new-project-genre" value="${inputValue(draft.genre)}" /></div><div class="field"><label for="new-project-episode">起始集</label><input id="new-project-episode" type="number" min="1" value="${draft.startEpisode}" /></div><div class="field"><label for="new-project-count">计划集数</label><input id="new-project-count" type="number" min="1" value="${draft.totalEpisodes}" /></div><div class="field"><label for="new-project-duration">每集预计秒数</label><input id="new-project-duration" type="number" min="1" value="${draft.targetDuration}" /></div></div><div class="notice">将创建“${escapeHTML(draft.title || '未命名项目')}”；带入 ${Object.keys(draft.seedFiles).length} 份资料。之后可以继续导入或修改。</div>`;
+  const createNow = draft.screening || draft.step === 2;
+  const heading = draft.screening ? '新来稿初审' : steps[draft.step];
   const wizardProgress = draft.step === 0 ? 16 : draft.step === 1 ? 56 : 100;
-  modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal project-wizard-modal"><div class="modal-head"><div><div class="eyebrow">新建项目 · 第 ${draft.step + 1} / 3 步</div><h2>${steps[draft.step]}</h2></div><button class="modal-close" data-action="close-modal" aria-label="关闭">×</button></div><div class="wizard-steps" style="--step-progress:${wizardProgress}">${steps.map((label, index) => `<span class="${index === draft.step ? 'current' : index < draft.step ? 'done' : ''}">${index + 1} ${label}</span>`).join('')}</div><div class="wizard-body">${body}</div><div class="form-actions wizard-actions"><button class="button quiet" data-action="close-modal">取消</button>${draft.step > 0 ? `<button class="button secondary" data-action="wizard-back">上一步</button>` : ''}${draft.step > 0 && draft.step < 2 ? `<button class="button secondary" data-action="wizard-skip">跳过此步</button>` : ''}<button class="button" data-action="${draft.step === 2 ? 'create-project' : 'wizard-next'}">${draft.step === 2 ? '创建项目' : '下一步'}</button></div></div></div>`;
+  const progress = draft.screening ? '' : `<div class="wizard-steps" style="--step-progress:${wizardProgress}">${steps.map((label, index) => `<span class="${index === draft.step ? 'current' : index < draft.step ? 'done' : ''}">${index + 1} ${label}</span>`).join('')}</div>`;
+  const intake = draft.screening ? `<p class="hint">待审来稿　${escapeHTML(draft.seedFiles.source?.split(/[\\/]/).at(-1) || '')}</p>` : '';
+  modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal project-wizard-modal"><div class="modal-head"><div>${draft.screening ? '' : `<div class="eyebrow">新建项目 · 第 ${draft.step + 1} / 3 步</div>`}<h2>${heading}</h2></div><button class="modal-close" data-action="close-modal" aria-label="关闭">×</button></div>${progress}<div class="wizard-body">${body}${intake}</div><div class="form-actions wizard-actions"><button class="button quiet" data-action="close-modal">取消</button>${draft.step > 0 ? `<button class="button secondary" data-action="wizard-back">上一步</button>` : ''}${draft.step > 0 && draft.step < 2 ? `<button class="button secondary" data-action="wizard-skip">跳过此步</button>` : ''}<button class="button" data-action="${createNow ? 'create-project' : 'wizard-next'}">${draft.screening ? '建项并打开初审' : createNow ? '创建项目' : '下一步'}</button></div></div></div>`;
   if (draft.step === 0) document.querySelector('#new-project-title')?.focus();
 }
 
@@ -3199,6 +3211,7 @@ async function switchProject(project, options = {}) {
     return Boolean(left.id && right.id && left.id === right.id) || Boolean(leftPath && rightPath && leftPath === rightPath);
   };
   if (sameProject(state.project, project) && project && !state.projectSwitchPending) {
+    if (options.view) state.view = options.view;
     rememberActiveProject(state.project);
     state.projectChooserOpen = false;
     state.projectWizard = null;
@@ -3237,7 +3250,7 @@ async function switchProject(project, options = {}) {
     state.projectChooserOpen = false;
     state.projectWizard = null;
     state.dirty = false;
-    state.view = 'script';
+    state.view = options.view || (fallbackView === 'project-screening' && state.project ? fallbackView : 'script');
     if (state.project && !await activateEpisode(state.project.currentEpisode, { preferKnownFiles: true })) return false;
     if (state.projectSwitchToken !== token) return false;
     rememberActiveProject(state.project);
@@ -3879,7 +3892,7 @@ function render() {
   }
   if (!state.project) return renderEmpty();
   ensureClientProjectShape(state.project);
-  const pages = { 'director-home':directorUI.renderPage,'shot-studio':directorUI.renderPage,'automation':automationUI.renderAutomation,'html-relationships':htmlLibraryUI.renderPage,'html-assets':htmlLibraryUI.renderPage,'html-post':htmlLibraryUI.renderPage,'html-other':htmlLibraryUI.renderPage,'quality-center':automationUI.renderQuality,review: reviewUI.renderReview, 'review-notes': reviewUI.renderNotes, generate: renderGenerate, workbench: workbenchRender, production: productionRender, home: renderHome, project: renderProject, outline: renderOutline, script: renderScript, shotlist: renderShotlist, storyboard: renderStoryboard, assets: renderAssets, ai: renderGenerate, rules: renderRules, quality: renderQuality, export: renderExport };
+  const pages = { 'director-home':directorUI.renderPage,'shot-studio':directorUI.renderPage,'automation':automationUI.renderAutomation,'html-relationships':htmlLibraryUI.renderPage,'html-assets':htmlLibraryUI.renderPage,'html-post':htmlLibraryUI.renderPage,'html-other':htmlLibraryUI.renderPage,'quality-center':automationUI.renderQuality,'project-screening':projectScreeningUI.renderPage,review: reviewUI.renderReview, 'review-notes': reviewUI.renderNotes, generate: renderGenerate, workbench: workbenchRender, production: productionRender, home: renderHome, project: renderProject, outline: renderOutline, script: renderScript, shotlist: renderShotlist, storyboard: renderStoryboard, assets: renderAssets, ai: renderGenerate, rules: renderRules, quality: renderQuality, export: renderExport };
   if (!pages[state.view]) state.view = 'script';
   // Background updates must keep the live textarea and its native undo history.
   const liveEditor = document.activeElement?.matches?.('textarea[data-highlight-layer]') ? document.activeElement
@@ -3891,6 +3904,7 @@ function render() {
   renderShell(pages[state.view](), { liveEditor: retainEditor ? liveEditor : null });
   reviewUI.afterRender();
   workspaceUI.afterRender();
+  projectScreeningUI.afterRender();
   assistantUI.afterRender();
   window.DirectorUIMotion?.afterRender(state.project ? state.view : 'welcome');
   observeTopbar();
@@ -4170,6 +4184,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 async function handleAppChange(event) {
+  if (event.target.id === 'screening-source') return projectScreeningUI.change(event.target);
   if (assetBatchUI.handleChange(event)) return;
   if (event.target.matches('[data-template-slot]')) {
     if (!membershipCanUseBuiltinTemplates()) {
@@ -4509,6 +4524,7 @@ async function handleAppClick(event) {
   if (action?.startsWith('asset-batch-')) return assetBatchUI.action(action, button, event);
   if (action?.startsWith('ai-') && await handleAiAction(action, button)) return;
   if (action?.startsWith('review-')) return reviewUI.action(action.slice(7), button);
+  if (action?.startsWith('screening-')) return projectScreeningUI.action(action, button);
   if (action === 'toggle-frog') return assistantUI.action('assistant-open');
   if (action?.startsWith('workbench-')) return workbenchAction(action.slice(10), button);
   if (action?.startsWith('production-')) return productionAction(action.slice(11), button);
@@ -4655,9 +4671,10 @@ async function handleAppClick(event) {
     return;
   }
   if (action === 'new-project') return createProjectModal();
-  if (action === 'new-project-from-file') {
-    const selected = await window.directorApi.chooseProjectSeedFile();
-    if (selected) createProjectModal(selected);
+  if (action === 'new-project-from-file' || action === 'new-project-screening') {
+    const screening = action === 'new-project-screening';
+    const selected = await window.directorApi.chooseProjectSeedFile(screening ? 'project-screening' : undefined);
+    if (selected) createProjectModal(selected, { screening });
     return;
   }
   if (action === 'close-modal') {
@@ -4721,7 +4738,7 @@ async function handleAppClick(event) {
       endEpisode: draft.startEpisode + draft.totalEpisodes - 1
     });
     state.projects.unshift(project);
-    await switchProject(project);
+    await switchProject(project, { view: draft.screening ? 'project-screening' : undefined });
     return showToast('项目已创建，已带入所选资料。');
   }
   if (!state.project && action !== 'new-project') return;
