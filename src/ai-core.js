@@ -13,9 +13,12 @@
 
 const http = require('node:http');
 const https = require('node:https');
+const { randomUUID } = require('node:crypto');
 
 const DEFAULT_TIMEOUT_MS = 180000;
 const DEFAULT_MAX_ATTEMPTS = 3;
+const USAGE_TAIL_TIMEOUT_MS = 2500;
+const SCRIPT_COMPLETION_MARKER = '<<<AIGC_FINAL_DONE>>>';
 // 推理模型（如 deepseek-flash / deepseek-v4-pro）会先输出 reasoning_content 再输出正文，
 // 两者共用这个额度，而且思考经常占到三分之二：
 //   实测「40 行对照表」→ 思考 2872 tokens / 正文 1451 tokens。
@@ -93,17 +96,34 @@ function defaultProviderId() {
 function isLocalGatewayUrl(url) {
   try {
     const parsed = new URL(String(url || '').trim());
-    return parsed.protocol === 'http:' && ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname.toLowerCase());
+    return parsed.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname.toLowerCase());
   } catch {
     return false;
   }
 }
 
-function fetchGatewayModels(baseUrl = 'http://127.0.0.1:3425/v1', { apiKey = '', timeoutMs = 2500 } = {}) {
-  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+function fetchGatewayModels(baseUrl = 'http://127.0.0.1:3425/v1', options = {}) {
+  const clean = String(baseUrl || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '');
   const endpoint = /\/v1$/i.test(clean) ? `${clean}/models` : `${clean}/v1/models`;
+  return readGatewayJson(endpoint, options).then(({ data, error }) => {
+    if (!data) return { online: false, models: [], error };
+    const list = Array.isArray(data.data) ? data.data : [];
+    const models = list.map(item => String(item?.id || '').trim()).filter(Boolean);
+    const reasoningLevels = Object.fromEntries(list.filter(item => typeof item?.id === 'string').map(item => {
+      const declared = item.supported_reasoning_levels ?? item.reasoning_levels;
+      const levels = item.reasoning === false ? [] : Array.isArray(declared)
+        ? declared.map(entry => typeof entry === 'string' ? entry : entry?.effort).filter(level => typeof level === 'string')
+        : null;
+      return [item.id.trim(), levels];
+    }));
+    return { online: true, models, reasoningLevels, error: '' };
+  });
+}
+
+function readGatewayJson(endpoint, { apiKey = '', timeoutMs = 2500, signal } = {}) {
   let target;
-  try { target = new URL(endpoint); } catch { return Promise.resolve({ online: false, models: [], error: '地址无效' }); }
+  try { target = new URL(endpoint); } catch { return Promise.resolve({ error: '地址无效' }); }
+  if (!['http:', 'https:'].includes(target.protocol)) return Promise.resolve({ error: '地址协议无效' });
   const transport = target.protocol === 'https:' ? https : http;
   return new Promise((resolve) => {
     let settled = false;
@@ -115,28 +135,54 @@ function fetchGatewayModels(baseUrl = 'http://127.0.0.1:3425/v1', { apiKey = '',
       hostname: target.hostname,
       port: target.port || (target.protocol === 'https:' ? 443 : 80),
       path: `${target.pathname}${target.search}`,
-      headers
+      headers, signal
     }, (res) => {
       let raw = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { raw += chunk; });
+      res.on('error', error => done({ error: error.message }));
       res.on('end', () => {
         if ((res.statusCode || 0) < 200 || (res.statusCode || 0) >= 300) {
-          return done({ online: false, models: [], error: `HTTP ${res.statusCode}` });
+          return done({ error: `HTTP ${res.statusCode}` });
         }
-        try {
-          const parsed = JSON.parse(raw);
-          const list = Array.isArray(parsed?.data) ? parsed.data : [];
-          const models = list.map(item => String(item?.id || '').trim()).filter(Boolean);
-          done({ online: true, models, error: '' });
-        } catch (err) {
-          done({ online: false, models: [], error: err.message || '响应无法解析' });
-        }
+        try { done({ data: JSON.parse(raw) }); }
+        catch { done({ error: '响应无法解析' }); }
       });
     });
-    req.on('error', err => done({ online: false, models: [], error: err.message || '连接失败' }));
-    const timer = setTimeout(() => { req.destroy(); done({ online: false, models: [], error: '检测超时' }); }, timeoutMs);
+    req.on('error', err => done({ error: err.message || '连接失败' }));
+    const timer = setTimeout(() => { req.destroy(); done({ error: '检测超时' }); }, timeoutMs);
   });
+}
+
+function scriptCompletionOptions(config, kind, magpieEffort) {
+  if (config.provider !== 'magpie' || kind !== 'script') return {};
+  let catalog;
+  return {
+    // One catalog snapshot per generation. The exact selected route owns the supported levels.
+    magpieCatalog: ({ signal }) => (catalog ||= fetchGatewayModels(config.baseUrl, { apiKey: config.apiKey, signal })),
+    readingReasoningEffort: magpieEffort === 'provider-default' ? 'provider-default' : 'medium',
+    finalReasoningEffort: magpieEffort === 'provider-default' ? 'provider-default' : 'high',
+    stopMarker: SCRIPT_COMPLETION_MARKER
+  };
+}
+
+async function reasoningRequest(config, options) {
+  const desired = options.reasoningEffort || 'high';
+  const deepseek = config.provider === 'deepseek' || /deepseek/i.test(String(config.model || ''));
+  if (config.provider !== 'magpie') {
+    return { effort: deepseek ? desired : '', thinking: deepseek, reason: '' };
+  }
+  if (desired === 'provider-default') return { effort: '', thinking: false, reason: '已选择服务商默认档位' };
+  if (!options.magpieCatalog) {
+    return { effort: deepseek ? desired : '', thinking: deepseek, reason: '' };
+  }
+  const catalog = await options.magpieCatalog(options);
+  const levels = catalog.reasoningLevels?.[config.model];
+  if (!Array.isArray(levels)) {
+    return { effort: '', thinking: false, reason: catalog.online ? '模型清单未声明可用思考档位' : '未能读取网关模型能力' };
+  }
+  if (!levels.includes(desired)) return { effort: '', thinking: false, reason: `模型清单未声明支持 ${desired}` };
+  return { effort: desired, thinking: false, reason: '' };
 }
 
 /**
@@ -275,6 +321,31 @@ function parseRetryAfter(headers) {
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
 }
 
+function validEffort(value) {
+  return typeof value === 'string' && /^[a-z][a-z0-9_-]{0,23}$/i.test(value.trim()) ? value.trim() : '';
+}
+
+function visibleReasoning(message) {
+  const text = message?.reasoning_summary || message?.reasoning_content;
+  return typeof text === 'string' ? text : '';
+}
+
+function reasoningTokens(usage) {
+  const tokens = [usage?.completion_tokens_details?.reasoning_tokens, usage?.output_tokens_details?.reasoning_tokens, usage?.reasoning_tokens];
+  return tokens.find(value => Number.isInteger(value) && value >= 0) ?? null;
+}
+
+async function magpieRequestReport(config, result, signal) {
+  if (config.provider !== 'magpie' || !isLocalGatewayUrl(config.baseUrl) || !result.responseId) return null;
+  const endpoint = new URL('/v1/magpie/usage/requests?limit=50', config.baseUrl).href;
+  const { data } = await readGatewayJson(endpoint, { apiKey: config.apiKey, timeoutMs: 500, signal });
+  const row = Array.isArray(data?.rows) && data.rows.find(item => item?.response_id === result.responseId
+    && item.req === config.model && Number(item.status) >= 200 && Number(item.status) < 300);
+  if (!row) return null;
+  return { effort: validEffort(row.effort), model: String(row.served || ''), provider: String(row.provider || ''),
+    routeId: row.route_id ?? null, reasoningTokens: reasoningTokens({ reasoning_tokens: row.reasoning }) };
+}
+
 /**
  * 单次请求（不重试）。传 onDelta 时走流式。
  *
@@ -283,8 +354,9 @@ function parseRetryAfter(headers) {
  * 在开了代理的机器上连本地回环地址都可能直接失败。原生 http 模块行为确定。
  */
 function requestOnce(config, messages, options = {}) {
-  const { onDelta, signal, temperature, maxTokens, tools, toolChoice, reasoningEffort } = options;
+  const { onDelta, signal, temperature, maxTokens, tools, toolChoice, requestReasoning } = options;
   const streaming = typeof onDelta === 'function';
+  const requestId = randomUUID();
   const endpoint = chatEndpoint(config.baseUrl);
 
   let target;
@@ -303,14 +375,10 @@ function requestOnce(config, messages, options = {}) {
     max_tokens: maxTokens ?? config.maxTokens,
     stream: streaming
   };
-  if (config.provider === 'deepseek' || /deepseek/i.test(String(config.model || ''))) {
-    // DeepSeek 同一模型同时支持思考与非思考。这里显式开启并固定为最高强度，
-    // 避免服务端默认值变化后出现“直接写正文、没有充分分析”的情况。
-    payload.thinking = { type: 'enabled' };
-    payload.reasoning_effort = reasoningEffort || 'high';
-  } else {
-    payload.temperature = temperature ?? config.temperature;
-  }
+  if (requestReasoning.thinking) payload.thinking = { type: 'enabled' };
+  else payload.temperature = temperature ?? config.temperature;
+  if (requestReasoning.effort) payload.reasoning_effort = requestReasoning.effort;
+  if (streaming && ['magpie', 'deepseek', 'openai'].includes(config.provider)) payload.stream_options = { include_usage: true };
   if (Array.isArray(tools) && tools.length) {
     payload.tools = tools;
     payload.tool_choice = toolChoice || 'auto';
@@ -325,6 +393,9 @@ function requestOnce(config, messages, options = {}) {
     let finishReason = '';
     let usage = null;
     let responseModel = '';
+    let responseId = '';
+    let gatewayModel = '';
+    let actualEffort = '';
     const stopMarker = String(options.stopMarker || '').trim();
     let emittedContent = 0;
     const toolCallParts = new Map();
@@ -332,20 +403,23 @@ function requestOnce(config, messages, options = {}) {
     let onAbort = null;
     let timer = null;
     let request = null;
+    let markerReached = false;
+    let readCompleteBody = null;
 
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      if (value) Object.assign(value, { requestId, responseId, gatewayModel, actualEffort });
       if (error) reject(error); else resolve(value);
     };
 
     const armIdleTimeout = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        request?.destroy();
         finish(new ApiError(`连续 ${Math.round(config.timeoutMs / 1000)} 秒没有收到任何新内容。`, { retryable: true }));
+        request?.destroy();
       }, config.timeoutMs);
     };
 
@@ -365,6 +439,8 @@ function requestOnce(config, messages, options = {}) {
     }, (response) => {
       armIdleTimeout();
       const status = response.statusCode || 0;
+      gatewayModel = String(response.headers['x-magpie-model'] || '');
+      actualEffort = validEffort(response.headers['x-magpie-reasoning-effort']);
       if (status < 200 || status >= 300) {
         let errorBody = '';
         response.setEncoding('utf8');
@@ -382,23 +458,43 @@ function requestOnce(config, messages, options = {}) {
         return;
       }
 
+      const completeStream = (close = false) => {
+        if (settled) return;
+        if (content.length > emittedContent) onDelta(content.slice(emittedContent), { type: 'content' });
+        const toolCalls = markerReached ? [] : [...toolCallParts.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call);
+        const reason = markerReached ? 'completed_marker' : finishReason;
+        const result = { content, reasoning, toolCalls, finishReason: reason, usage, responseModel,
+          truncated: reason === 'length', assistantMessage: { role: 'assistant', content, reasoning_content: reasoning,
+            ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } };
+      if (!content.trim() && !toolCalls.length && reason !== 'length' && !markerReached) {
+          const message = reasoning.trim()
+            ? `接口只返回了可见摘要（${reasoning.length} 字），未返回正文。finish_reason=${reason || '未知'}。`
+            : '模型没有返回任何流式内容。';
+          finish(new ApiError(message, { retryable: true, contentLength: content.length, reasoningLength: reasoning.length,
+            finishReason: reason, usage, toolCallCount: toolCalls.length }));
+        } else finish(null, result);
+        if (close) { response.destroy(); request.destroy(); }
+      };
+      readCompleteBody = () => { if (!markerReached) return false; completeStream(true); return true; };
+
       const handleLine = (rawLine) => {
         if (settled) return;
         const line = rawLine.replace(/\r$/, '');
         if (!line.startsWith('data:')) return;
         const data = line.slice(5).trim();
-        if (!data || data === '[DONE]') return;
+        if (!data) return;
+        if (data === '[DONE]') { completeStream(true); return; }
         let chunk;
         try { chunk = JSON.parse(data); } catch { return; }
         if (chunk?.model) responseModel = String(chunk.model);
-        if (chunk?.usage) usage = chunk.usage;
+        if (chunk?.id) responseId = String(chunk.id);
+        actualEffort = validEffort(chunk?.actual_reasoning_effort) || actualEffort;
+        usage = mergeUsage(usage, chunk?.usage);
+        if (markerReached) return;
         const choice = chunk?.choices?.[0];
         if (!choice) return;
         if (choice.finish_reason) finishReason = choice.finish_reason;
-        // DeepSeek 的推理模型会先吐 reasoning_content（思考过程），再吐 content（正文）。
-        // 两者共用 max_tokens —— 所以额度不够时会出现"思考写完了、正文一个字没有"。
-        // 这里分开累计，并且都把流推给界面，用户才看得见"它到底在干什么"。
-        const reasoningDelta = choice.delta?.reasoning_content;
+        const reasoningDelta = visibleReasoning(choice.delta);
         if (reasoningDelta) {
           reasoning += reasoningDelta;
           onDelta(reasoningDelta, { type: 'reasoning' });
@@ -418,11 +514,11 @@ function requestOnce(config, messages, options = {}) {
           emittedContent = safeEnd;
           if (markerIndex >= 0) {
             content = content.slice(0, markerIndex).trimEnd();
-            finish(null, { content, reasoning, toolCalls: [], finishReason: 'completed_marker',
-              usage, responseModel, truncated: false,
-              assistantMessage: { role: 'assistant', content, reasoning_content: reasoning } });
-            response.destroy();
-            request.destroy();
+            markerReached = true;
+            options.onEvent?.({ type: 'completion-marker', contentLength: content.length });
+            // Use a fixed deadline. Keepalives and unwanted prose must not prolong it.
+            clearTimeout(timer);
+            timer = setTimeout(() => completeStream(true), options.usageTailTimeoutMs ?? USAGE_TAIL_TIMEOUT_MS);
             return;
           }
         }
@@ -441,7 +537,7 @@ function requestOnce(config, messages, options = {}) {
       if (streaming) {
         response.on('data', (chunk) => {
           if (settled) return;
-          armIdleTimeout();
+          if (!markerReached) armIdleTimeout();
           buffer += chunk;
           let index;
           while ((index = buffer.indexOf('\n')) >= 0) {
@@ -452,42 +548,7 @@ function requestOnce(config, messages, options = {}) {
         response.on('end', () => {
           if (settled) return;
           if (buffer.trim()) handleLine(buffer);
-          if (settled) return;
-          if (content.length > emittedContent) onDelta(content.slice(emittedContent), { type: 'content' });
-          const toolCalls = [...toolCallParts.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call);
-          const stats = { contentLength: content.length, reasoningLength: reasoning.length, finishReason, usage, toolCallCount: toolCalls.length };
-          const result = {
-            content,
-            reasoning,
-            toolCalls,
-            assistantMessage: {
-              role: 'assistant',
-              content,
-              reasoning_content: reasoning,
-              ...(toolCalls.length ? { tool_calls: toolCalls } : {})
-            },
-            finishReason,
-            usage,
-            responseModel,
-            truncated: finishReason === 'length'
-          };
-          if (!content.trim() && !toolCalls.length) {
-            // 长度截断交给上层自动续写；思考过程不会再被当成整集失败。
-            if (finishReason === 'length') {
-              finish(null, result);
-              return;
-            }
-            if (reasoning.trim()) {
-              finish(new ApiError(
-                `模型只返回了思考过程（${reasoning.length} 字），没有返回正文。finish_reason=${finishReason || '未知'}。通常是输出额度不足或服务端异常，请调大「单次最大输出 tokens」后重试。`,
-                { retryable: true, ...stats }
-              ));
-              return;
-            }
-            finish(new ApiError('模型没有返回任何流式内容。', { retryable: true, ...stats }));
-            return;
-          }
-          finish(null, result);
+          completeStream();
         });
       } else {
         response.on('data', (chunk) => { armIdleTimeout(); buffer += chunk; });
@@ -502,7 +563,9 @@ function requestOnce(config, messages, options = {}) {
           const message = choice?.message || {};
           const text = String(message.content ?? '');
           const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
-          const reasoningText = String(message.reasoning_content ?? '');
+          const reasoningText = visibleReasoning(message);
+          responseId = String(payload?.id || '');
+          actualEffort = validEffort(payload?.actual_reasoning_effort) || actualEffort;
           finish(null, {
             content: text,
             reasoning: reasoningText,
@@ -520,21 +583,25 @@ function requestOnce(config, messages, options = {}) {
           });
         });
       }
-      response.on('error', (error) => finish(new ApiError(`读取响应失败：${error.message}`, { retryable: true })));
+      response.on('error', (error) => {
+        if (markerReached) completeStream(true);
+        else finish(new ApiError(`读取响应失败：${error.message}`, { retryable: true }));
+      });
     });
 
     armIdleTimeout();
 
     if (signal) {
       onAbort = () => {
-        request.destroy();
         finish(new ApiError('本次请求已取消。'));
+        request.destroy();
       };
       if (signal.aborted) { onAbort(); return; }
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
     request.on('error', (error) => {
+      if (settled || readCompleteBody?.()) return;
       const code = error?.code || '';
       const hint = code === 'ECONNREFUSED' ? '（连接被拒绝，请确认 API 地址与端口）'
         : code === 'ENOTFOUND' ? '（域名解析失败，请检查 API 地址拼写与网络）'
@@ -544,9 +611,9 @@ function requestOnce(config, messages, options = {}) {
       finish(new ApiError(`网络请求失败：${error?.message || String(error)}${hint}`, { retryable: true }));
     });
 
-    // 仅报告实际发送的参数；不能据此断言服务商已执行深度思考。
-    options.onEvent?.({ type: 'thinking-request', enabled: payload.thinking?.type === 'enabled',
-      effort: payload.reasoning_effort || 'provider-default', model: config.model });
+    options.onEvent?.({ type: 'thinking-request', requestId, requestStage: options.requestStage,
+      enabled: Boolean(payload.reasoning_effort), effort: payload.reasoning_effort || 'provider-default',
+      reason: requestReasoning.reason, includeUsage: Boolean(payload.stream_options?.include_usage), model: config.model });
     request.end(body);
   });
 }
@@ -573,6 +640,8 @@ function appendGeneratedChunk(previous, next) {
 async function chatCompletion(config, messages, options = {}) {
   const problems = configProblems(config);
   if (problems.length) throw new ApiError(problems.join(' '));
+  if (options.signal?.aborted) throw new ApiError('本次任务已取消。');
+  const requestReasoning = await reasoningRequest(config, options);
   const history = messages.map((message) => ({ ...message }));
   let combinedContent = '';
   let combinedReasoning = '';
@@ -581,7 +650,6 @@ async function chatCompletion(config, messages, options = {}) {
   let continuationCount = 0;
   let totalAttempts = 0;
   const stopMarker = String(options.stopMarker || '').trim();
-  const requestedEffort = options.reasoningEffort || 'high';
 
   while (true) {
     let result = null;
@@ -591,14 +659,24 @@ async function chatCompletion(config, messages, options = {}) {
       retryAttempt += 1;
       totalAttempts += 1;
       try {
-        result = await requestOnce(config, history, { ...options, reasoningEffort: requestedEffort });
-        assertResponseModel(config.model, result.responseModel);
+        result = await requestOnce(config, history, { ...options, requestReasoning });
+        const report = options.magpieCatalog && !result.actualEffort
+          ? await magpieRequestReport(config, result, options.signal) : null;
+        if (options.signal?.aborted) throw new ApiError('本次任务已取消。');
+        result.actualEffort ||= report?.effort || '';
+        result.report = report;
+        options.onEvent?.({ type: 'thinking-result', requestId: result.requestId, requestStage: options.requestStage,
+          responseId: result.responseId, responseModel: result.responseModel, gatewayModel: result.gatewayModel,
+          actualEffort: result.actualEffort, actualEffortSource: result.actualEffort ? (report?.effort ? 'magpie-log' : 'response') : '',
+          reasoningTokens: reasoningTokens(result.usage), totalTokens: result.usage?.total_tokens ?? null,
+          visibleSummary: result.reasoning, report, finishReason: result.finishReason });
+        assertResponseModel(config.model, result.responseModel || result.gatewayModel);
       } catch (error) {
         if (!(error instanceof ApiError) || !error.retryable) throw error;
         const wait = Math.min(RETRY_MAX_MS, error.retryAfterMs || RETRY_BASE_MS * 2 ** Math.min(retryAttempt - 1, 8));
         options.onEvent?.({
           type: 'retry', attempt: retryAttempt, waitMs: wait, reason: error.message,
-          nextReasoningEffort: requestedEffort
+          nextReasoningEffort: requestReasoning.effort || 'provider-default'
         });
         await sleep(wait, options.signal);
       }
@@ -663,13 +741,22 @@ async function chatCompletion(config, messages, options = {}) {
   }
 }
 
-function addUsage(total, next) {
+function mergeUsage(total, next, add = false) {
   if (!next || typeof next !== 'object') return total;
   const merged = { ...(total || {}) };
   for (const [key, value] of Object.entries(next)) {
-    if (typeof value === 'number') merged[key] = Number(merged[key] || 0) + value;
+    if (key === '__proto__') continue;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      merged[key] = add && typeof merged[key] === 'number' ? merged[key] + value : value;
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      merged[key] = mergeUsage(merged[key], value, add);
+    }
   }
   return merged;
+}
+
+function addUsage(total, next) {
+  return mergeUsage(total, next, true);
 }
 
 /**
@@ -680,7 +767,8 @@ async function runToolAgent(options = {}) {
   const {
     config, messages = [], tools = [], executeTool,
     signal, onDelta = () => {}, onEvent = () => {},
-    finishToolName = '', finalInstruction = '', stopMarker = ''
+    finishToolName = '', finalInstruction = '', stopMarker = '', magpieCatalog,
+    readingReasoningEffort = 'high', finalReasoningEffort = 'high'
   } = options;
   if (!Array.isArray(tools) || !tools.length) throw new ApiError('智能读取没有可用工具。');
   if (typeof executeTool !== 'function') throw new ApiError('智能读取缺少工具执行器。');
@@ -701,7 +789,9 @@ async function runToolAgent(options = {}) {
     onEvent({ type: 'agent-final-start', turn });
     const finalResult = await chatCompletion(config, history, {
       signal,
-      reasoningEffort: 'high',
+      reasoningEffort: finalReasoningEffort,
+      magpieCatalog,
+      requestStage: 'final',
       stopMarker,
       onDelta: (delta, meta = {}) => {
         if (meta.type === 'reasoning') totalReasoning += delta;
@@ -734,7 +824,9 @@ async function runToolAgent(options = {}) {
       signal,
       tools,
       toolChoice: 'auto',
-      reasoningEffort: 'high',
+      reasoningEffort: readingReasoningEffort,
+      magpieCatalog,
+      requestStage: 'reading',
       onDelta: (delta, meta = {}) => {
         if (meta.type === 'reasoning') totalReasoning += delta;
         // 读取阶段的普通文本也归入“思考/核对”区，避免模型误写草稿时被用户看成第一份成品。
@@ -1827,8 +1919,9 @@ async function runBatch(options) {
       result = typeof complete === 'function'
         ? await complete({ config, messages, episodeNumber, ...completionOptions })
         : await chatCompletion(config, messages, completionOptions);
+      if (signal?.aborted) throw new ApiError('本次任务已取消。');
     } catch (error) {
-      failure = { episodeNumber, reason: error?.message || String(error), transient: true };
+      failure = { episodeNumber, reason: error?.message || String(error), transient: true, cancelled: Boolean(signal?.aborted) };
       event({ type: 'episode-failed', episodeNumber, reason: failure.reason });
       break;
     }
@@ -1934,6 +2027,7 @@ module.exports = {
   defaultValidationChecks,
   isLocalGatewayUrl,
   fetchGatewayModels,
+  scriptCompletionOptions,
   repairBaseUrl,
   resolveValidationChecks,
   splitBundle,

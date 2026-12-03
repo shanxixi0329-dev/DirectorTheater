@@ -280,7 +280,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
   }
 
   async function completeWithContext(project, { kind, episodeNumber, config, messages,
-    alreadyReadFiles = [], signal, onDelta = () => {}, onEvent: completionEvent = () => {} }) {
+    alreadyReadFiles = [], signal, onDelta = () => {}, onEvent: completionEvent = () => {}, completion = {} }) {
     const agent = createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocument, signal });
     const context = await agent.prepareContext({ alreadyReadFiles, onEvent: completionEvent, signal });
     if (signal?.aborted) throw new aiCore.ApiError('本次任务已取消。');
@@ -302,6 +302,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     let result;
     try {
       result = await aiCore.runToolAgent({
+        ...completion,
         config, messages: preparedMessages, tools: agent.tools, executeTool: agent.executeTool,
         finishToolName: 'finish_reading',
         finalInstruction: `资料读取已经结束。关闭读取工具，根据原始用户要求和已经读取的材料完成本集任务：
@@ -323,15 +324,48 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
       const fallbackMessages = preparedMessages.map((message) => ({ ...message }));
       const fallbackUser = fallbackMessages.findLast((message) => message.role === 'user');
       fallbackUser.content += '\n\n【读取已完成，直接生成】本接口不支持工具调用，但程序已经实际读取并提供上述关联材料。现在根据原始用户要求充分思考，完成本集唯一成品并检验内容和逻辑，最后直接输出成品正文。不要输出读取摘要，不要请求工具，也不要补写相邻集事件。';
-      result = await aiCore.chatCompletion(config, fallbackMessages, {
-        signal, onDelta, onEvent: completionEvent, stopMarker: '<<<AIGC_FINAL_DONE>>>'
-      });
+      result = await aiCore.chatCompletion(config, fallbackMessages, { ...finalRequest(completion, signal, onDelta, completionEvent),
+        stopMarker: '<<<AIGC_FINAL_DONE>>>' });
       result.agent = { enabled: true, prepared: true, staged: false, toolUnsupported: true, filesRead: context.filesRead, toolCalls: 0 };
     }
     result.agent = { ...(result.agent || {}), prepared: true, preparedChars: context.chars,
       filesRead: [...new Set([...context.filesRead, ...(result.agent?.filesRead || [])])],
       missing: context.missing, warnings: context.warnings };
     return result;
+  }
+
+  function finalRequest(completion, signal, onDelta, onEvent) {
+    return { signal, onDelta, onEvent, requestStage: 'final', stopMarker: completion.stopMarker,
+      magpieCatalog: completion.magpieCatalog, reasoningEffort: completion.finalReasoningEffort };
+  }
+
+  async function previewScript(project, episodeNumber, { manualInstruction = '', signal, onDelta = () => {}, onEvent = () => {}, magpieEffort } = {}) {
+    const config = configOf(project);
+    const number = Number(episodeNumber || project.currentEpisode);
+    const complete = aiCore.scriptCompletionOptions(config, 'script', magpieEffort);
+    const parts = await preview(project, 'script', number);
+    const messages = [
+      { role: 'system', content: parts.system },
+      { role: 'user', content: scriptUserText(parts, manualInstruction) }
+    ];
+    const result = config.smartRead
+      ? await completeWithContext(project, { kind: 'script', episodeNumber: number, config, messages,
+        alreadyReadFiles: parts.readDocuments, signal, onDelta, onEvent, completion: complete })
+      : await aiCore.chatCompletion(config, directCompletionMessages(messages, complete), finalRequest(complete, signal, onDelta, onEvent));
+    const content = aiCore.stampGenerationModel(aiCore.normalizeReply(result.content), result.responseModel || config.model, 'script');
+    const validation = aiCore.validateStructure('script', content, { checks: project.validationChecks });
+    return { ...result, content: validation.normalizedContent ?? content, validation };
+  }
+
+  function scriptUserText(parts, manualInstruction) {
+    const manual = String(manualInstruction || '').trim();
+    return `${parts.user}${manual ? `\n\n【本轮人工要求】\n${manual}` : ''}`;
+  }
+
+  function directCompletionMessages(messages, completion) {
+    if (!completion.stopMarker) return messages;
+    return [...messages.slice(0, -1), { ...messages.at(-1),
+      content: `${messages.at(-1).content}\n\n成品完整结束后，在末尾单独输出 ${completion.stopMarker}，随后结束回复。` }];
   }
 
   async function executePrompt(project, prompt, files = [], kind = '') {
@@ -352,10 +386,13 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
         { role: 'user', content: attachments.join('\n\n') || '请按系统消息完成本次任务。' }
       ];
       const smartReadEnabled = config.smartRead !== false && ['script', 'shotlist', 'storyboard', 'pair'].includes(kind);
+      const completion = aiCore.scriptCompletionOptions(config, kind);
+      const notify = event => onEvent({ ...event, kind, episodeNumber: Number(project.currentEpisode) });
       const result = smartReadEnabled
         ? await completeWithContext(project, { kind, episodeNumber: Number(project.currentEpisode), config, messages, alreadyReadFiles,
-          signal: controller.signal, onEvent: (event) => onEvent({ ...event, kind, episodeNumber: Number(project.currentEpisode) }) })
-        : await aiCore.chatCompletion(config, messages, { signal: controller.signal });
+          signal: controller.signal, onEvent: notify, completion })
+        : await aiCore.chatCompletion(config, directCompletionMessages(messages, completion),
+          finalRequest(completion, controller.signal, completion.stopMarker ? () => {} : undefined, notify));
       let content = aiCore.normalizeReply(result.content);
       if (kind) {
         const verdict = aiCore.validateStructure(kind, content, {
@@ -442,6 +479,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     }).sort((a, b) => a - b);
     if (!episodes.length) throw new Error('选定范围内没有可处理的集。');
     const smartReadEnabled = config.smartRead !== false;
+    const completion = aiCore.scriptCompletionOptions(config, kind);
     const previewByEpisode = new Map();
     // 保留用户已选要求文件；缺失或无会员权限时不发请求、不清已有断点。
     await taskRequirements(project, kind);
@@ -507,15 +545,15 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
         buildUser: async (episodeNumber) => {
           const parts = await preview(project, kind, episodeNumber, payload.template, true);
           previewByEpisode.set(episodeNumber, parts);
-          const manual = String(payload.manualInstruction || '').trim();
-          return { text: `${parts.user}${manual ? `\n\n【本轮人工要求】\n${manual}` : ''}` };
+          return { text: scriptUserText(parts, payload.manualInstruction) };
         },
         prepareContent: async (content, meta) => aiCore.stampGenerationModel(
           content, meta.result?.responseModel || config.model, kind),
-        complete: smartReadEnabled ? async ({ config: turnConfig, messages, episodeNumber, signal, onDelta, onEvent: completionEvent }) =>
-          completeWithContext(project, { kind, episodeNumber, config: turnConfig, messages,
+        complete: ({ config: turnConfig, messages, episodeNumber, signal, onDelta, onEvent: completionEvent }) => smartReadEnabled
+          ? completeWithContext(project, { kind, episodeNumber, config: turnConfig, messages,
             alreadyReadFiles: previewByEpisode.get(episodeNumber)?.readDocuments || [],
-            signal, onDelta, onEvent: completionEvent }) : null,
+            signal, onDelta, onEvent: completionEvent, completion })
+          : aiCore.chatCompletion(turnConfig, directCompletionMessages(messages, completion), finalRequest(completion, signal, onDelta, completionEvent)),
         save: async (episodeNumber, content) => {
           const result = await archive(project, kind, episodeNumber, content);
           emit({ type: 'saved', kind, episodeNumber, outputPath: result.outputPath });
@@ -538,7 +576,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
 
   const apiBatchEvents = [];
   return {
-    preview, test, executePrompt, runBatch,
+    preview, previewScript, test, executePrompt, runBatch,
     configOf,
     isBusy: () => Boolean(controller),
     cancel: () => {

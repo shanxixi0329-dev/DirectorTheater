@@ -229,7 +229,7 @@ function renderAiPanel(embedded = false) {
       <div class="card-title"><h2>接口配置</h2><span class="badge">实际模型会写入成品</span></div>
       <div class="grid two">
         <div class="field"><label>服务商</label><select id="ai-provider">${aiProviders.map((item) => `<option value="${item.id}" ${runner.provider === item.id ? 'selected' : ''}>${escapeHTML(item.label)}</option>`).join('')}</select></div>
-        <div class="field"><label>模型</label>${modelControl}<p class="hint">DeepSeek 模型请求开启高强度思考（high），自定义兼容接口也适用；是否返回可见思考以执行记录为准。Flash 与 Pro 使用不同模型 ID，按接口返回值核对。</p></div>
+        <div class="field"><label>模型</label>${modelControl}<p class="hint">${runner.provider === 'magpie' ? '剧本生成按网关模型清单请求资料核对 medium、成稿 high。能力未声明时使用服务商默认档位。' : 'DeepSeek 模型请求高强度思考（high），Flash 与 Pro 按接口返回的模型 ID 核对。'}</p></div>
         <div class="field wide"><label>API 地址</label><input id="ai-base-url" value="${escapeHTML(runner.baseUrl || preset.baseUrl)}" placeholder="${escapeHTML(preset.baseUrl)}" /></div>
         <div class="field wide"><label>API Key${preset.localGateway ? '（本机 Magpie 网关可留空）' : ''}</label><div class="ui-password-wrap"><input id="ai-api-key" type="password" value="${escapeHTML(runner.apiKey)}" placeholder="${preset.localGateway ? '本机网关无需 API Key，留空即可' : 'sk-...'}" autocomplete="off" />${window.DirectorUIMotion?.passwordEyeButtonHtml?.() || ''}</div></div>
         <div class="field wide"><label>每个对话处理几集</label><input id="ai-cap" type="number" min="1" max="50" step="1" value="${runner.conversationCap}" /><p class="hint">填 1：每生成一集都开启新对话；填 2、3、5 等：处理相应集数后再换新对话。可填写 1–50。</p></div>
@@ -438,17 +438,44 @@ function aiEpisodeExecution(draft, episodeNumber) {
   draft.executionRecords ||= [];
   let record = draft.executionRecords.find((item) => item.episodeNumber === number);
   if (!record) {
-    record = { episodeNumber: number, status: 'running', filesRead: [], missing: [], warnings: [], requests: [], toolCalls: 0, thinkingLength: 0, readingLength: 0, contentLength: 0 };
+    record = { episodeNumber: number, status: 'running', filesRead: [], missing: [], warnings: [], requests: [], toolCalls: 0, readingLength: 0, contentLength: 0 };
     draft.executionRecords.push(record);
   }
   return record;
 }
 
 function aiThinkingRequestLabel(request) {
-  if (!request) return '思考请求参数：等待发送';
-  return request.enabled
-    ? `思考请求参数：${request.effort || '已开启'}（已发送）`
-    : '本次请求未设置专用思考参数';
+  if (!request) return '已请求的思考强度：等待发送';
+  return `已请求的思考强度：${request.enabled ? request.effort : '服务商默认'}${request.reason ? `（${request.reason}）` : ''}`;
+}
+
+function aiActualEffortLabel(request) {
+  if (!request?.actualEffort) return '实际档位未返回';
+  const source = request.actualEffortSource === 'magpie-log' ? '网关记录' : '接口回报';
+  const matched = request.enabled && request.effort === request.actualEffort;
+  return `实际档位 ${request.actualEffort}（${source}${matched ? '，已生效' : ''}）`;
+}
+
+function aiReasoningTokensLabel(record) {
+  const requests = record?.requests.filter(request => request.finished) || [];
+  const returned = requests.filter(request => Number.isInteger(request.reasoningTokens));
+  if (!returned.length) return '未返回';
+  const count = returned.reduce((sum, request) => sum + request.reasoningTokens, 0);
+  if (returned.length === requests.length && requests.length === record.requests.length) return String(count);
+  return `部分返回（${returned.length}/${record.requests.length} 个请求，合计 ${count}）`;
+}
+
+function aiRequestEvidenceLines(request) {
+  const stage = { reading: '资料核对', final: '正式成稿' }[request.stage] || '生成请求';
+  const identity = [request.gatewayModel || request.responseModel || request.model, request.responseId,
+    request.report?.routeId ? `网关记录 ${request.report.routeId}` : ''].filter(Boolean).join(' · ');
+  const summary = request.visibleSummary?.trim();
+  return [
+    `  ${stage} · ${aiThinkingRequestLabel(request)} · ${aiActualEffortLabel(request)}`,
+    identity ? `    ${identity}` : '',
+    `    推理 token：${request.reasoningTokens ?? '未返回'}${Number.isInteger(request.report?.reasoningTokens) ? `（网关另记录 ${request.report.reasoningTokens}）` : ''}`,
+    `    接口返回的可见摘要：${summary ? `\n${summary}` : '未返回'}`
+  ].filter(Boolean);
 }
 
 function aiContextLabel(record) {
@@ -457,16 +484,16 @@ function aiContextLabel(record) {
 }
 
 function aiExecutionRecordText(draft) {
-  const lines = ['本次执行记录（只在当前窗口内存保留；重新生成或关闭窗口后不再保留）'];
+  const lines = ['本次执行记录（保留在当前窗口）'];
   const statuses = { running: '处理中', completed: '已保存', rejected: '校验未通过', failed: '生成或保存失败' };
   for (const record of draft.executionRecords || []) {
     lines.push('', `第 ${aiEpisodeLabel(record.episodeNumber)} 集 · ${statuses[record.status] || record.status}`,
       `实际读取 ${record.filesRead.length} 份文件：`, ...(record.filesRead.length ? record.filesRead.map((file) => `  ${file}`) : ['  尚无可核实的文件读取记录']),
       `缺少资料：${record.missing.join('、') || '未报告缺项'}`,
-      aiThinkingRequestLabel(record.requests.at(-1)),
-      record.thinkingLength > 0 ? `接口返回的可见思考：${record.thinkingLength} 字` : '接口未返回可见思考文本；不代表没有进行思考。',
-      `普通读取核对文字：${record.readingLength || 0} 字（不计作接口思考）`,
-      `正文：${record.contentLength} 字`);
+      `推理 token：${aiReasoningTokensLabel(record)}`,
+      `普通读取核对文字：${record.readingLength || 0} 字`,
+      `正文：${record.contentLength} 字`,
+      ...(record.requests.length ? record.requests.flatMap(aiRequestEvidenceLines) : [aiThinkingRequestLabel()]));
     for (const warning of record.warnings) lines.push(`提示：${warning}`);
   }
   lines.push('', '────────── 事件日志 ──────────', ...(draft.log || []));
@@ -508,19 +535,21 @@ function renderApiBatchModal() {
       <div class="batch-progress"><strong>${draft.completed.length} / ${numbers.length} 集已完成</strong><span>对话 ${draft.currentConversation || 1} · ${draft.conversationCap === 1 ? '每集新对话' : `每 ${draft.conversationCap} 集换对话`} · 已换 ${draft.rotations} 次 · 用时 ${elapsed} 秒</span></div>
       <div class="ai-ep-strip">${statusRow}</div>
       <div class="ai-stream-stats">
-        <span class="chip">接口返回思考 <b id="ai-think-chars">${draft.reasoningChars || 0}</b> 字</span>
+        <span class="chip">可见摘要 <b id="ai-think-chars">${draft.reasoningChars ? `${draft.reasoningChars} 字` : '未返回'}</b></span>
+        <span class="chip">推理 token <b id="ai-reasoning-tokens">${escapeHTML(aiReasoningTokensLabel(execution))}</b></span>
         <span class="chip">普通读取核对 <b id="ai-reading-text-chars">${draft.readingChars || 0}</b> 字</span>
         <span class="chip">正文 <b id="ai-content-chars">${content.length}</b> 字</span>
         <span class="chip">只读核对 <b id="ai-read-tool-count">${draft.agentToolCalls || 0}</b> 次</span>
         <span class="chip">本集实际读取 <b id="ai-read-file-count">${draft.agentFilesRead?.length || 0}</b> 份</span>
         <span class="chip" id="ai-thinking-request">${escapeHTML(aiThinkingRequestLabel(execution?.requests.at(-1)))}</span>
+        <span class="chip" id="ai-actual-effort">${escapeHTML(aiActualEffortLabel(execution?.requests.at(-1)))}</span>
         <span class="chip">模型 ${escapeHTML(aiModelLabel(runner.model))}</span>
       </div>
       <p class="hint" id="ai-context-status">${escapeHTML(aiContextLabel(execution))}</p>
       <div class="ai-stream-grid">
         <div class="ai-stream-pane">
-          <div class="ai-stream-head"><strong>思考与读取核对</strong><span class="hint">两类文字在这里显示；计数分别统计，普通核对文字不计作接口思考</span></div>
-          <pre class="ai-stream" id="ai-stream-reasoning" data-placeholder="${thinking ? '0' : '1'}">${escapeHTML(thinking) || '等待思考或读取核对内容；接口未返回可见思考不代表没有进行思考。'}</pre>
+          <div class="ai-stream-head"><strong>可见摘要与读取核对</strong><span class="hint">普通读取核对文字单独计数</span></div>
+          <pre class="ai-stream" id="ai-stream-reasoning" data-placeholder="${thinking ? '0' : '1'}">${escapeHTML(thinking) || '等待接口返回的可见摘要或读取核对文字。'}</pre>
         </div>
         <div class="ai-stream-pane">
           <div class="ai-stream-head"><strong>正文</strong><span class="hint">最终会写进文件的内容</span></div>
@@ -551,11 +580,11 @@ function renderApiBatchModal() {
     ? `<div class="notice" style="margin-top:12px">全部 ${draft.completed.length} 集已完成并写入「${AI_BATCH_KIND_OUTPUT[draft.kind]}」。</div>`
     : '';
   const executionHistory = draft.executionRecords?.length || draft.log?.length
-    ? `<details class="ai-log-details" data-ai-execution-record><summary>查看本次执行记录（${draft.executionRecords?.length || 0} 集，含实际读取清单）</summary><p class="hint">每集独立记录已读取文件、缺少资料和实际发送的思考参数，只在本次窗口保留。发送参数不代表服务商已执行思考。</p><div class="field"><textarea class="batch-preview" id="ai-execution-record-content" aria-label="本次执行记录，只读" readonly spellcheck="false"></textarea></div></details>`
+    ? `<details class="ai-log-details" data-ai-execution-record><summary>查看本次执行记录（${draft.executionRecords?.length || 0} 集，含实际读取清单）</summary><div class="field"><textarea class="batch-preview" id="ai-execution-record-content" aria-label="本次执行记录，只读" readonly spellcheck="false"></textarea></div></details>`
     : '';
   const lastThinking = draft.thinkingText
-    ? `<details class="ai-log-details" data-ai-last-thinking><summary>查看第 ${aiEpisodeLabel(draft.thinkingEpisodeNumber ?? draft.currentEpisode)} 集思考与读取核对文本（${draft.thinkingText.length} 字）</summary><p class="hint">这里是本轮最后处理集的显示文本：接口思考 ${draft.reasoningChars || 0} 字，普通读取核对 ${draft.readingChars || 0} 字；普通核对不计作思考。其他集的字数和读取清单见执行记录。</p><div class="field"><textarea class="batch-preview" id="ai-last-thinking-content" aria-label="本轮最后集的思考与读取核对文本，只读" readonly spellcheck="false"></textarea></div></details>`
-    : (executionHistory ? '<p class="hint">接口未返回可见思考文本，不代表没有进行思考；实际发送的参数可在执行记录查看。</p>' : '');
+    ? `<details class="ai-log-details" data-ai-last-thinking><summary>查看第 ${aiEpisodeLabel(draft.thinkingEpisodeNumber ?? draft.currentEpisode)} 集可见摘要与读取核对文字</summary><p class="hint">接口可见摘要 ${draft.reasoningChars ? `${draft.reasoningChars} 字` : '未返回'} · 普通读取核对 ${draft.readingChars || 0} 字</p><div class="field"><textarea class="batch-preview" id="ai-last-thinking-content" aria-label="本轮最后集的可见摘要与读取核对文字，只读" readonly spellcheck="false"></textarea></div></details>`
+    : '';
   const checkpointCompleted = (draft.checkpointCompleted || draft.completed || []).filter((number) => numbers.includes(number));
   const pendingCount = numbers.filter((number) => !checkpointCompleted.includes(number)).length;
   const resumed = draft.fresh === false
@@ -625,11 +654,7 @@ function aiAppendStream(event) {
   else draft.contentText = (draft.contentText || '') + (event.text || '');
   const execution = aiEpisodeExecution(draft, event.episodeNumber);
   if (execution) {
-    if (isThinking) {
-      execution.hasThinkingStream = true;
-      execution.thinkingLength = draft.reasoningChars || 0;
-      execution.readingLength = draft.readingChars || 0;
-    }
+    if (isThinking) execution.readingLength = draft.readingChars || 0;
     else execution.contentLength = draft.contentText.length;
   }
   if (!modalRoot.querySelector('.ai-stream-grid')) return;
@@ -641,7 +666,7 @@ function aiAppendStream(event) {
     if (atBottom) box.scrollTop = box.scrollHeight;
   }
   const counter = modalRoot.querySelector(isThinking ? '#ai-think-chars' : '#ai-content-chars');
-  if (counter) counter.textContent = String(isThinking ? draft.reasoningChars || 0 : draft.contentText.length);
+  if (counter) counter.textContent = isThinking ? (draft.reasoningChars ? `${draft.reasoningChars} 字` : '未返回') : String(draft.contentText.length);
   const readingCounter = modalRoot.querySelector('#ai-reading-text-chars');
   if (readingCounter && isThinking) readingCounter.textContent = String(draft.readingChars || 0);
 }
@@ -664,6 +689,8 @@ function aiSyncExecutionStats(draft) {
   const execution = (draft.executionRecords || []).find((item) => item.episodeNumber === Number(draft.currentEpisode));
   const values = {
     '#ai-thinking-request': aiThinkingRequestLabel(execution?.requests.at(-1)),
+    '#ai-actual-effort': aiActualEffortLabel(execution?.requests.at(-1)),
+    '#ai-reasoning-tokens': aiReasoningTokensLabel(execution),
     '#ai-context-status': aiContextLabel(execution),
     '#ai-read-tool-count': String(draft.agentToolCalls || 0),
     '#ai-read-file-count': String(draft.agentFilesRead?.length || 0)
@@ -680,9 +707,16 @@ function aiHandleExecutionEvidence(event) {
   if (!execution) return;
   const before = draft.logSequence || 0;
   if (event.type === 'thinking-request') {
-    const request = { enabled: event.enabled === true, effort: String(event.effort || ''), model: String(event.model || '') };
+    const request = { id: event.requestId, stage: event.requestStage, enabled: event.enabled === true,
+      effort: String(event.effort || ''), reason: String(event.reason || ''), model: String(event.model || '') };
     execution.requests.push(request);
-    aiLog(`   第 ${aiEpisodeLabel(execution.episodeNumber)} 集${aiThinkingRequestLabel(request)}${request.model ? ` · 模型 ${aiModelLabel(request.model)}` : ''}；服务商是否返回可见思考，以返回文本为准。`);
+    aiLog(`   第 ${aiEpisodeLabel(execution.episodeNumber)} 集 · ${aiThinkingRequestLabel(request)}${request.model ? ` · 模型 ${aiModelLabel(request.model)}` : ''}`);
+  } else if (event.type === 'thinking-result') {
+    const request = execution.requests.findLast(item => item.id === event.requestId);
+    if (!request) return;
+    const { actualEffort, actualEffortSource, reasoningTokens, visibleSummary, responseId, responseModel, gatewayModel, report } = event;
+    Object.assign(request, { finished: true, actualEffort, actualEffortSource, reasoningTokens, visibleSummary, responseId, responseModel, gatewayModel, report });
+    aiLog(`   ${aiActualEffortLabel(request)} · 推理 token ${reasoningTokens ?? '未返回'} · 可见摘要 ${visibleSummary?.trim() ? `${visibleSummary.length} 字` : '未返回'}`);
   } else {
     const newWarnings = [...new Set((event.warnings || []).map(String).filter(Boolean))].filter((warning) => !execution.warnings.includes(warning));
     execution.contextPrepared = true;
@@ -742,7 +776,7 @@ function aiHandleBatchEvent(event) {
   // 流式增量直接追加，不做整屏重绘
   if (event.type === 'delta') { aiAppendStream(event); return; }
   if (event.type === 'format-repaired') { aiApplyFormatRepair(event); return; }
-  if (['thinking-request', 'context-ready'].includes(event.type)) { aiHandleExecutionEvidence(event); return; }
+  if (['thinking-request', 'thinking-result', 'context-ready'].includes(event.type)) { aiHandleExecutionEvidence(event); return; }
   const logCountBefore = draft.logSequence || 0;
   switch (event.type) {
     case 'stage-start':
@@ -801,7 +835,7 @@ function aiHandleBatchEvent(event) {
       aiLog('   唯一成品生成完成，进入本地完整性检验');
       break;
     case 'completion-marker':
-      aiLog('   已收到成品完成标记，停止继续思考和续写');
+      aiLog('   已收到成品完成标记，正文已收齐，等候流式用量');
       break;
     case 'output-continuation':
       aiLog(`   单次输出已到服务商长度上限，正在自动续写第 ${event.continuation} 段`);
@@ -837,15 +871,13 @@ function aiHandleBatchEvent(event) {
       const execution = aiEpisodeExecution(draft, event.episodeNumber);
       if (execution) {
         execution.status = 'completed';
-        // 读取阶段普通 content 也会显示在核对区，不能把其合计字数重新当成思考。
-        if (!execution.hasThinkingStream) execution.thinkingLength = Math.max(execution.thinkingLength, Number(event.thinkingLength) || 0);
         execution.contentLength = Number(event.contentLength) || draft.contentText?.length || 0;
         execution.filesRead = [...new Set([...execution.filesRead, ...(event.agent?.filesRead || [])])];
       }
       if (!draft.completed.includes(event.episodeNumber)) draft.completed.push(event.episodeNumber);
       draft.currentEpisode = event.episodeNumber;
       aiLog(`✔ 第 ${aiEpisodeLabel(event.episodeNumber)} 集已保存 · 实际模型 ${aiModelLabel(event.responseModel || '')}`);
-      aiLog(`   ${execution?.thinkingLength ? `接口返回思考 ${execution.thinkingLength} 字` : '接口未返回可见思考文本，不代表没有进行思考'} · 普通读取核对 ${execution?.readingLength || 0} 字 · 正文 ${event.contentLength ?? 0} 字${event.usage ? ` · tokens ${event.usage.total_tokens ?? '—'}` : ''}${event.finishReason === 'length' ? ' · ⚠ 被长度截断' : ''}`);
+      aiLog(`   推理 token ${aiReasoningTokensLabel(execution)} · 普通读取核对 ${execution?.readingLength || 0} 字 · 正文 ${event.contentLength ?? 0} 字${event.finishReason === 'length' ? ' · ⚠ 被长度截断' : ''}`);
       if (event.agent) aiLog(`   本集智能核对 ${event.agent.turns ?? '—'} 轮 / ${event.agent.toolCalls ?? '—'} 次；本集实际读取累计记录 ${execution?.filesRead.length || 0} 份文件`);
       for (const warning of event.warnings || []) aiLog(`   ⚠ ${warning}`);
       break;
