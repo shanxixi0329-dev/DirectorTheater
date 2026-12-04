@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, powerSaveBlocker, clipboard, screen, Menu, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, powerSaveBlocker, clipboard, screen, Menu, safeStorage, protocol } = require('electron');
 const { createLocalSecrets } = require('./local-secrets');
 const productionService = require('./production').createService();
 const executionJournal = require('./execution-journal').createJournal();
@@ -132,13 +132,15 @@ const windowTaskChannels = new Set(['chatgpt:execute', 'workflow:execute', 'ai:b
 const ipcWindowContext = new (require('node:async_hooks').AsyncLocalStorage)();
 const activeWorkspaceWindow = () => workspaceWindows?.get(ipcWindowContext.getStore()?.sender)?.win || mainWindow;
 const broadcastWorkspace = (channel, payload, except) => workspaceWindows?.broadcast(channel, payload, except);
-const projectScreening = require('./project-screening').createProjectScreening({
+const { createProjectScreening, reportScheme } = require('./project-screening');
+protocol.registerSchemesAsPrivileged([{ scheme: reportScheme, privileges: { standard: true, secure: true } }]);
+const projectScreening = createProjectScreening({
   runtimeDirectory: path.join(process.resourcesPath, 'project-screening'),
-  originalDirectory: projectPath => makeFolderMap(projectPath).source,
+  userData: () => app.getPath('userData'),
   readDocument: readTextDocument,
   writeAtomic: writeFileAtomically,
   openPath: file => shell.openPath(file),
-  onChanged: projectPath => broadcastWorkspace('workspace:changed', { type: 'project-screening', projectPath })
+  onChanged: () => broadcastWorkspace('workspace:changed', { type: 'project-screening' })
 });
 function sendWorkspaceTaskEvent(channel, event) {
   const win = activeWorkspaceWindow();
@@ -976,7 +978,7 @@ const membershipProtectedChannels = new Set([
   'image:config-save',
   'asset-batch:create', 'asset-batch:run', 'asset-batch:accept', 'asset-batch:accept-many', 'asset-batch:adopt', 'asset-batch:retry', 'asset-batch:retry-deferred', 'asset-batch:publish', 'asset-batch:pause', 'codex-queue:prepare', 'codex-queue:prepare-ai', 'codex-queue:build-from-registry',
   'ai:save-config', 'ai:test', 'ai:batch', 'ai:clear-batch-state', 'ai:preview-messages'
-  , 'review:act', 'review:choose-folder', 'project-screening:import', 'project-screening:start'
+  , 'review:act', 'review:choose-folder', 'project-screening:start', 'project-screening:save-rules', 'project-screening:archive'
 ]);
 
 function registeredScreeningProject(projectPath) {
@@ -4415,17 +4417,31 @@ function installIpc() {
   registerIpcHandle('quality:apply', (_event,{project,id}) => {assertGenerationIdle();return qualityService.apply(project,id);});
   registerIpcHandle('quality:undo', (_event,{project,id}) => {assertGenerationIdle();return qualityService.undo(project,id);});
   registerIpcHandle('quality:cancel', () => qualityService.cancel());
-  registerIpcHandle('project-screening:load', (_event, projectPath) => projectScreening.load(registeredScreeningProject(projectPath).projectPath));
-  registerIpcHandle('project-screening:import', async (_event, projectPath) => {
-    const project = registeredScreeningProject(projectPath);
-    const result = await dialog.showOpenDialog(activeWorkspaceWindow(), {
-      title: '导入待初审来稿', defaultPath: project.projectPath, properties: ['openFile'],
-      filters: [{ name: 'TXT、Markdown 与 Word', extensions: ['txt', 'md', 'markdown', 'docx'] }]
-    });
-    return result.canceled ? null : projectScreening.importSource(project.projectPath, result.filePaths[0]);
+  const screeningProjectPath = value => value ? registeredScreeningProject(value).projectPath : undefined;
+  registerIpcHandle('project-screening:load', (_event, projectPath) => projectScreening.load(screeningProjectPath(projectPath)));
+  registerIpcHandle('project-screening:choose', async (_event, { kind, projectId }) => {
+    const sourceFilter = { name: 'TXT、Markdown 与 Word', extensions: ['txt', 'md', 'markdown', 'docx'] };
+    const choices = {
+      file: { title: '选择待初审来稿', properties: ['openFile'], filters: [sourceFilter] },
+      directory: { title: '选择批量来稿文件夹', properties: ['openDirectory'] },
+      sheet: { title: '选择红果数据表', properties: ['openFile'], filters: [{ name: 'Excel', extensions: ['xlsx'] }] }
+    };
+    if (!Object.hasOwn(choices, kind)) throw new Error('无法识别文件类型。');
+    const project = kind !== 'sheet' && projectId ? store.projects.find(item => item.id === projectId) : null;
+    const defaultPath = project?.projectPath ? makeFolderMap(project.projectPath).source : app.getPath('documents');
+    const result = await dialog.showOpenDialog(activeWorkspaceWindow(), { ...choices[kind], defaultPath });
+    return result.canceled ? null : projectScreening.select(kind, result.filePaths[0]);
   });
-  registerIpcHandle('project-screening:start', (_event, { projectPath, sourceId }) => projectScreening.start(registeredScreeningProject(projectPath), sourceId));
-  registerIpcHandle('project-screening:open', (_event, { projectPath, runId, target }) => projectScreening.open(registeredScreeningProject(projectPath).projectPath, runId, target));
+  registerIpcHandle('project-screening:start', (_event, input) => projectScreening.start(input));
+  registerIpcHandle('project-screening:cancel', (_event, id) => projectScreening.cancel(id));
+  registerIpcHandle('project-screening:details', (_event, { id, projectPath }) => projectScreening.details(id, screeningProjectPath(projectPath)));
+  registerIpcHandle('project-screening:report', (_event, { id, projectPath, target }) => projectScreening.report(id, screeningProjectPath(projectPath), target));
+  registerIpcHandle('project-screening:open-folder', (_event, { id, projectPath }) => projectScreening.openFolder(id, screeningProjectPath(projectPath)));
+  registerIpcHandle('project-screening:models', (_event, input) => projectScreening.models(input));
+  registerIpcHandle('project-screening:rules', () => projectScreening.getRules());
+  registerIpcHandle('project-screening:save-rules', (_event, rules) => projectScreening.saveRules(rules));
+  registerIpcHandle('project-screening:archive', (_event, { id, projectPath }) => projectScreening.archive(id, registeredScreeningProject(projectPath)));
+  registerIpcHandle('project-screening:seed', (_event, id) => projectScreening.seed(id));
   registerIpcHandle('review:load', (_event, project) => reviewService.load(project));
   registerIpcHandle('review:act', async (_event, { project, input }) => {
     if(input.action==='note'&&input.shotId){const db=await reviewService.load(project),video=db.videos.find(v=>v.id===input.videoId);if(video?.episode==null)throw Error('先为视频指定集数。');const snapshot=await directorService.snapshot({...project,currentEpisode:video.episode});const shot=snapshot.shots.find(s=>s.id===input.shotId);if(!shot)throw Error('对应镜头已变化，请重新选择，或取消镜头绑定。');input={...input,shotLabel:shot.label,shotFile:snapshot.files.shotlist.path};}
@@ -4576,9 +4592,9 @@ function installIpc() {
     });
     return result.canceled ? null : result.filePaths[0];
   });
-  registerIpcHandle('projects:choose-seed-file', async (_event, purpose) => {
+  registerIpcHandle('projects:choose-seed-file', async () => {
     const result = await dialog.showOpenDialog(activeWorkspaceWindow(), {
-      title: purpose === 'project-screening' ? '选择新项目的待审来稿' : '选择原文、大纲或剧本文件',
+      title: '选择原文、大纲或剧本文件',
       filters: [{ name: 'TXT、Markdown 与 Word', extensions: ['txt', 'md', 'markdown', 'docx'] }],
       properties: ['openFile']
     });
@@ -4948,6 +4964,7 @@ function installApplicationMenu() {
       label: '文件',
       submenu: [
         { label: '新建独立窗口', accelerator: 'CmdOrCtrl+Shift+N', click: () => { void workspaceWindows?.create?.({}, BrowserWindow.getFocusedWindow()?.webContents); } },
+        { label: '项目初审', click: () => (BrowserWindow.getFocusedWindow() || mainWindow)?.webContents.send('project-screening:show') },
         { type: 'separator' },
         { label: '关闭窗口', role: 'close' },
         { label: '退出导演台剧场', role: 'quit' }
@@ -5019,9 +5036,9 @@ async function createMainWindow() {
   if (!workspaceWindows) workspaceWindows = require('./workspace-windows').createWorkspaceWindows({
     BrowserWindow, screen, dialog, shell, smokeMode,
     beforeClose: async () => { await projectWrites.flush(); await persistStore(); },
-    isBusy: () => Boolean(assetBatches.isBusy() || codexQueue.isBusy() || activeAiWork || apiService.isBusy() || automationService.isBusy() || qualityService.isBusy() || directorService.isBusy() || assistantService.isBusy()),
+    isBusy: () => Boolean(projectScreening.isBusy() || assetBatches.isBusy() || codexQueue.isBusy() || activeAiWork || apiService.isBusy() || automationService.isBusy() || qualityService.isBusy() || directorService.isBusy() || assistantService.isBusy()),
     isWindowBusy: win => Boolean(assetBatches.isWindowBusy(win.webContents.id) || codexQueue.isWindowBusy(win.webContents.id) || windowTaskCounts.get(win.webContents.id)),
-    cancelWork: () => { codexQueue.cancel(); apiService.cancel(); automationService.cancel(); qualityService.cancel(); directorService.cancel(); assistantService.cancel(); return assetBatches.stopAll(); },
+    cancelWork: () => { codexQueue.cancel(); apiService.cancel(); automationService.cancel(); qualityService.cancel(); directorService.cancel(); assistantService.cancel(); return Promise.all([assetBatches.stopAll(), projectScreening.cancel(undefined, true)]); },
     onClosed: (win, senderId) => {
       workspaceSync.release(senderId);
       if (mainWindow === win) mainWindow = workspaceWindows.live()[0]?.win;
@@ -5063,6 +5080,7 @@ app.whenReady().then(async () => {
     if (process.env.AI_DIRECTOR_FORMAT_SMOKE === '1') await runDocumentFormatSmokeChecks(scanned);
   }
   installIpc();
+  protocol.handle(reportScheme, projectScreening.loadReportPreview);
   installApplicationMenu();
   await createMainWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });

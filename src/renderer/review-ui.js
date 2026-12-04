@@ -1,6 +1,10 @@
 'use strict';
 window.createReviewUI = function ({ project, view, api, canEdit, render, toast, label, onEpisodeChange }) {
   const sessions = new Map();
+  const aspectRatios = new Map([
+    ['9:16', 9 / 16], ['16:9', 16 / 9], ['1:1', 1],
+    ['3:4', 3 / 4], ['4:3', 4 / 3], ['4:5', 4 / 5], ['21:9', 21 / 9]
+  ]);
   let activeSession = null, skipRemember = false;
   const draw = () => {
     // Background review loading must not rebuild a document the user is typing
@@ -23,7 +27,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
   const current = () => {
     const key = project()?.projectPath;
     if (!key) return null;
-    if (!sessions.has(key)) sessions.set(key, { db: null, loading: false, selected: '', search: '', filter: 'all', exportScope: 'issues', includeHistory: false, positions: {}, orientations: {}, draft: {}, drafts: {}, speed: 1, volume: 1, muted: false, loop: false, fit: 'contain', busy: false });
+    if (!sessions.has(key)) sessions.set(key, { db: null, loading: false, selected: '', search: '', filter: 'all', exportScope: 'issues', includeHistory: false, positions: {}, draft: {}, drafts: {}, speed: 1, volume: 1, muted: false, loop: false, fit: 'contain', aspect: 'auto', notePane: 'write', busy: false });
     const session = sessions.get(key); session.projectRef = project(); return session;
   };
   const selected = () => current()?.db?.videos.find((v) => v.id === current().selected);
@@ -82,13 +86,23 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     const part = video.part || video.name?.match(/\d+\s*(?:集|话)?\s*(上|中|下)/)?.[1] || '';
     return `第 ${part ? `${base}${part}` : label(video.episode)} 集`;
   }
+  function selectNotePane(s, pane) {
+    s.notePane = pane;
+    const dock = document.querySelector('.review-secondary-dock');
+    if (!dock) return;
+    dock.querySelector('.review-note-form').hidden = pane !== 'write';
+    dock.querySelector('.review-video-notes').hidden = pane !== 'history';
+    dock.querySelectorAll('[data-pane]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.pane === pane));
+    });
+  }
   function renderReview() {
     const s = current(), db = s?.db, v = selected(), d = s?.draft || {};
     const disabled = canEdit() ? '' : 'disabled';
     if (!db) return `<section class="view review-view"><div class="card">${e(s?.error || '正在读取审片记录…')}</div></section>`;
     const videos = db.videos.filter(item => !item.missing);
-    const orientation = s.orientations[v?.id] || 'unknown';
     const at = videos.findIndex(item => item.id === v?.id);
+    const currentNotes = v ? db.notes.filter(n => n.videoId === v.id).sort((a, b) => a.seconds - b.seconds) : [];
     const transport = v ? `<div class="review-transport" aria-label="播放和审核操作">
       <div class="review-controls review-primary-controls">
         <button class="button quiet small" data-action="review-prev" ${at <= 0 ? 'disabled' : ''}>上一视频</button>
@@ -97,14 +111,16 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
         <button class="button quiet small" data-action="review-forward" title="快进 5 秒">+5秒</button>
         <button class="button quiet small" data-action="review-next" ${at >= videos.length - 1 ? 'disabled' : ''}>下一视频</button>
         <label>倍速 <select id="review-speed" aria-label="播放倍速">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map(n => `<option value="${n}" ${s.speed === n ? 'selected' : ''}>${n}×</option>`).join('')}</select></label>
-        <button class="button quiet small" data-action="review-mute" id="review-mute">${s.muted ? '恢复声音' : '静音'}</button>
-        <label>音量 <input id="review-volume" aria-label="音量" type="range" min="0" max="1" step="0.01" value="${s.volume}" /></label>
         <button class="button quiet small" data-action="review-fullscreen">全屏</button>
         <details class="review-more" ${s.moreOpen ? 'open' : ''}><summary>更多</summary><div class="review-controls">
+          <label>归属集数 <select id="review-episode" ${disabled}><option value="">未匹配</option>${episodeOptions().map(key => `<option value="${key}" ${v.episode != null && Number(v.episode) === key ? 'selected' : ''}>第 ${label(key)} 集</option>`).join('')}</select></label>
+          <button class="button quiet small" data-action="review-external">外部播放</button>
+          <button class="button quiet small" data-action="review-mute" id="review-mute">${s.muted ? '恢复声音' : '静音'}</button>
+          <label>音量 <input id="review-volume" aria-label="音量" type="range" min="0" max="1" step="0.01" value="${s.volume}" /></label>
           <button class="button quiet small" data-action="review-frame-back" title="前移约 1/30 秒">前一帧</button>
           <button class="button quiet small" data-action="review-frame" title="后移约 1/30 秒">后一帧</button>
           <label><input id="review-loop" type="checkbox" ${s.loop ? 'checked' : ''} /> 循环</label>
-          <label>画面 <select id="review-fit"><option value="contain" ${s.fit === 'contain' ? 'selected' : ''}>完整显示</option><option value="cover" ${s.fit === 'cover' ? 'selected' : ''}>填满</option></select></label>
+          <label>画面 <select id="review-fit"><option value="contain" ${s.fit === 'contain' ? 'selected' : ''}>完整显示</option><option value="cover" ${s.fit === 'cover' ? 'selected' : ''}>填满（等比裁切）</option></select></label>
           <button class="button quiet small" data-action="review-pip">画中画</button>
           <span class="hint">空格播放；← → 快进退；↑ ↓ 音量。</span>
         </div></details>
@@ -119,11 +135,6 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       </div>
     </div>` : '';
     return `<section class="view review-view">
-      <div class="review-workspace-heading"><strong>审片</strong><span class="review-folder-path" title="${e(db.folder)}">${e(db.folder || '选择视频文件夹开始审片')}</span><div class="form-actions">
-        <button class="button secondary small" data-action="review-folder" ${disabled}>选择视频文件夹</button>
-        <button class="button quiet small" data-action="review-rescan" ${db.folder && canEdit() ? '' : 'disabled'}>刷新视频</button>
-        <button class="button secondary small" data-view="review-notes">审片意见</button>
-      </div></div>
       ${db.warnings?.length ? `<p class="notice">${e(db.warnings.join('；'))}</p>` : ''}
       <div class="review-layout">
         <aside class="review-playlist card"><div class="card-title"><h3>视频列表</h3><span class="badge" title="项目集数与当前视频数量">${project().episodes.length} 集 · ${videos.length} 视频</span></div>
@@ -134,26 +145,31 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
               <strong>${e(videoLabel(item))}${item.openCount || item.needsRevision || item.status === 'issues' ? '<i class="review-dot" aria-label="有审片意见"></i>' : ''}</strong><span title="${e(item.relative)}">${e(item.relative || item.name)}</span><small>${statusLabel(item)}</small>
             </button>`;
           }).join('') || '<p class="hint">暂无视频，请选择视频文件夹。</p>'}</div>
+          <div class="review-playlist-actions" aria-label="审片工具">
+            <button class="button secondary small" data-action="review-folder" title="${e(db.folder || '选择视频文件夹')}" ${disabled}>选择文件夹</button>
+            <button class="button quiet small" data-action="review-rescan" ${db.folder && canEdit() ? '' : 'disabled'}>刷新</button>
+            <button class="button quiet small" data-view="review-notes">审片意见</button>
+          </div>
         </aside>
-        <div class="review-player-column"><article class="card review-player-card">
-          ${v ? `<div class="review-current-head"><div><h2 title="${e(v.name)}">${e(videoLabel(v))} · ${e(v.name)}</h2><span class="badge ${v.openCount ? 'danger' : v.status === 'passed' ? 'pass' : ''}">${statusLabel(v)}</span></div><div class="form-actions">
-            <label>归属集数 <select id="review-episode" ${disabled}><option value="">未匹配</option>${episodeOptions().map(key => `<option value="${key}" ${v.episode != null && Number(v.episode) === key ? 'selected' : ''}>第 ${label(key)} 集</option>`).join('')}</select></label>
-            <button class="button quiet small" data-action="review-external">外部播放</button>
-          </div></div>${transport}
-          <div class="review-video-stage" data-orientation="${orientation}" aria-label="${orientation === 'portrait' ? '竖屏预览' : '视频预览'}">
-            <video id="review-video" data-video-id="${v.id}" src="${e(v.url)}" preload="metadata" controls playsinline style="object-fit:${s.fit}" aria-label="审片视频"></video>
-            <div id="review-play-error" hidden>无法解码此视频，可通过上方“外部播放”打开。</div>
-          </div>` : '<div class="review-empty"><h2>准备开始审片</h2><p>选择视频文件夹后，在这里播放视频。</p></div>'}
+        <article class="card review-player-card">
+          ${v ? `<div class="review-current-head"><div><h2 title="${e(v.name)}">${e(videoLabel(v))} · ${e(v.name)}</h2><span class="badge ${v.openCount ? 'danger' : v.status === 'passed' ? 'pass' : ''}">${statusLabel(v)}</span></div><label class="review-aspect">画幅 <select id="review-aspect"><option value="auto">原片比例</option>${Array.from(aspectRatios.keys(), ratio => `<option value="${ratio}" ${s.aspect === ratio ? 'selected' : ''}>${ratio}</option>`).join('')}</select></label></div>
+          <div class="review-video-stage" aria-label="视频预览">
+            <video id="review-video" data-video-id="${v.id}" src="${e(v.url)}" preload="metadata" controls controlslist="nofullscreen" playsinline style="object-fit:${s.fit}" aria-label="审片视频"></video>
+            <button class="button secondary small review-exit-fullscreen" data-action="review-fullscreen">退出全屏</button>
+            <div id="review-play-error" hidden>无法解码此视频，可在“更多”中选择“外部播放”。</div>
+          </div>${transport}` : '<div class="review-empty"><h2>准备开始审片</h2><p>选择视频文件夹后，在这里播放视频。</p></div>'}
         </article>
-        ${v ? `<article class="card review-note-form"><div class="card-title"><h3>${d.id ? '编辑意见' : '记录审片意见'}</h3><span class="hint">${e(videoLabel(v))} · 保存到项目的“07 AI规则与记忆 / 审片意见”</span></div>
-          <div class="review-controls"><label>时间（秒） <input id="review-note-time" type="number" min="0" step="0.01" value="${e(d.seconds ?? 0)}" ${disabled} /></label><button class="button quiet small" data-action="review-current-time" ${disabled}>取当前时间</button>
-            <label>类型 <select id="review-note-category" ${disabled}>${['画面', '剧情', '台词', '声音', '字幕', '提示词', '其他'].map(c => `<option ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-            <label>对应镜头（可选） <select id="review-note-shot" ${disabled}><option value="${e(d.shotId || '')}">${e(d.shotLabel || '不绑定镜头')}</option></select></label>
-          </div>${d.screenshot ? `<img class="review-draft-image" src="${e(d.screenshot)}" alt="当前意见截图" />` : ''}
-          <div class="field"><label>问题描述</label><textarea id="review-note-text" rows="3" placeholder="哪里有问题，希望如何调整？" ${disabled}>${e(d.text)}</textarea></div>
-          <div class="form-actions"><button class="button" data-action="review-save" ${s.busy || !canEdit() ? 'disabled' : ''}>${s.busy ? '保存中…' : '保存意见'}</button><button class="button quiet" data-action="review-clear" ${disabled}>新建一条</button></div>
-        </article><article class="card"><div class="card-title"><h3>当前视频意见</h3></div><div class="review-video-notes">${notesHTML(db.notes.filter(n => n.videoId === v.id).sort((a, b) => a.seconds - b.seconds))}</div></article>` : ''}
-        </div>
+        ${v ? `<aside class="review-secondary-dock card"><div class="review-pane-switch" role="group" aria-label="当前视频审片意见">
+            <button class="button quiet small" data-pane="write" aria-pressed="${s.notePane === 'write'}">${d.id ? '编辑意见' : '记录意见'}</button>
+            <button class="button quiet small" data-pane="history" aria-pressed="${s.notePane === 'history'}">当前意见 <span class="review-note-count">${currentNotes.length}</span></button>
+          </div><div class="review-note-form" ${s.notePane === 'write' ? '' : 'hidden'}>
+            <div class="review-controls"><label>时间（秒） <input id="review-note-time" type="number" min="0" step="0.01" value="${e(d.seconds ?? 0)}" ${disabled} /></label><button class="button quiet small" data-action="review-current-time" ${disabled}>取当前时间</button>
+              <label>类型 <select id="review-note-category" ${disabled}>${['画面', '剧情', '台词', '声音', '字幕', '提示词', '其他'].map(c => `<option ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+              <label>对应镜头 <select id="review-note-shot" ${disabled}><option value="${e(d.shotId || '')}">${e(d.shotLabel || '不绑定镜头')}</option></select></label>
+            </div>${d.screenshot ? `<img class="review-draft-image" src="${e(d.screenshot)}" alt="当前意见截图" />` : ''}
+            <div class="field"><label for="review-note-text">问题描述</label><textarea id="review-note-text" rows="2" placeholder="哪里有问题，希望如何调整？" ${disabled}>${e(d.text)}</textarea></div>
+            <div class="form-actions"><button class="button" data-action="review-save" ${s.busy || !canEdit() ? 'disabled' : ''}>${s.busy ? '保存中…' : '保存意见'}</button><button class="button quiet" data-action="review-clear" ${disabled}>新建一条</button></div>
+          </div><div class="review-video-notes" ${s.notePane === 'history' ? '' : 'hidden'}>${notesHTML(currentNotes)}</div></aside>` : ''}
       </div>
     </section>`;
   }
@@ -194,7 +210,14 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     const s = current(), video = document.querySelector('#review-video');
     if (!s) return;
     activeSession = s;
-    updateWorkspaceSize();
+    const projectTools = document.getElementById('review-project-tools');
+    if (projectTools) {
+      const updates = projectTools.querySelector('#workspace-updates');
+      if (updates) projectTools.after(updates);
+      projectTools.addEventListener('click', event => {
+        if (event.target.closest('[data-action], [data-view]')) projectTools.hidePopover();
+      });
+    }
     void fillShotPicker(s).catch(err=>toast(err.message));
     if (video) {
       const position = s.positions[s.selected] || { seconds: 0, playing: false };
@@ -208,13 +231,26 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
         const mute = document.getElementById('review-mute');
         if (mute) { mute.textContent = video.muted ? '恢复声音' : '静音'; mute.setAttribute('aria-pressed', String(video.muted)); }
       };
+      const workspace = video.closest('.review-layout');
+      const aspectPicker = workspace.querySelector('#review-aspect');
+      const updateFrame = () => {
+        const sourceRatio = video.videoHeight ? video.videoWidth / video.videoHeight : 0;
+        const ratio = aspectRatios.get(s.aspect) || sourceRatio || 16 / 9;
+        workspace.dataset.orientation = ratio < 1 ? 'portrait' : 'landscape';
+        workspace.style.setProperty('--review-aspect', String(ratio));
+        if (sourceRatio) {
+          const preset = Array.from(aspectRatios).find(([, value]) => value === sourceRatio);
+          aspectPicker.options[0].textContent = '原片 · ' + (preset?.[0] || `${video.videoWidth}×${video.videoHeight}`);
+        }
+      };
+      aspectPicker.addEventListener('change', () => {
+        s.aspect = aspectPicker.value;
+        updateFrame();
+      });
+      updateFrame();
+      video.addEventListener('resize', updateFrame);
       video.addEventListener('loadedmetadata', () => {
-        const shape = video.videoWidth && video.videoHeight
-          ? (video.videoHeight > video.videoWidth ? 'portrait' : 'landscape')
-          : 'unknown';
-        s.orientations[video.dataset.videoId || s.selected] = shape;
-        const stage = document.querySelector('.review-video-stage');
-        if (stage) { stage.dataset.orientation = shape; stage.setAttribute('aria-label', shape === 'portrait' ? '竖屏预览' : shape === 'landscape' ? '横屏预览' : '视频预览'); }
+        updateFrame();
         video.currentTime = Math.min(position.seconds, Math.max(0, video.duration - 0.001)); update();
         if (position.playing) video.play().catch(() => {});
       }, { once: true });
@@ -227,7 +263,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       video.addEventListener('ratechange', () => { s.speed = video.playbackRate; const speed = document.querySelector('#review-speed'); if (speed) speed.value = video.playbackRate; });
       // Native video controls can leave focus on the page body after a mouse
       // pause. Keep the next keyboard shortcut anchored to the player so a
-      // Space press never scrolls the long review page.
+      // Space press always controls playback.
       const focusVideo = () => {
         try { video.focus({ preventScroll: true }); } catch { video.focus(); }
       };
@@ -239,7 +275,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       bind('review-volume', 'input', (ev) => { video.volume = Number(ev.target.value); video.muted = false; });
       bind('review-loop', 'change', (ev) => { video.loop = ev.target.checked; });
       bind('review-fit', 'change', (ev) => { s.fit = ev.target.value; video.style.objectFit = s.fit; });
-      document.querySelector('.review-more')?.addEventListener('toggle', ev => { s.moreOpen = ev.target.open; updateWorkspaceSize(); });
+      document.querySelector('.review-more')?.addEventListener('toggle', ev => { s.moreOpen = ev.target.open; });
       bind('review-episode', 'change', async (ev) => {
         try {
           const key = ev.target.value === '' ? null : Number(ev.target.value);
@@ -249,6 +285,9 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
         catch (err) { toast(err.message); }
       });
     }
+    document.querySelectorAll('.review-pane-switch [data-pane]').forEach(button => {
+      button.addEventListener('click', () => selectNotePane(s, button.dataset.pane));
+    });
     document.querySelector('#review-video-search')?.addEventListener('input', (ev) => {
       s.search = ev.target.value;
       document.querySelectorAll('[data-review-name]').forEach((el) => { el.hidden = !`${el.dataset.reviewName} ${el.textContent}`.toLowerCase().includes(s.search.toLowerCase()); });
@@ -262,19 +301,11 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       if (!ev.isComposing) refreshNoteList(s);
     });
   }
-  function updateWorkspaceSize() {
-    const workspace = document.querySelector('.review-layout');
-    if (!workspace) return;
-    const top = workspace.getBoundingClientRect().top + window.scrollY;
-    workspace.style.setProperty('--review-workspace-height', Math.max(390, window.innerHeight - top - 14) + 'px');
-  }
-  window.addEventListener('resize', updateWorkspaceSize);
   document.addEventListener('fullscreenchange', () => {
     const video = document.querySelector('#review-video');
     if (video) video.controls = true;
   });
   function restoreNavigation() {
-    updateWorkspaceSize();
     const s = current(), item = document.querySelector('.review-video-item.current');
     const list = item?.closest('.review-video-items');
     if (list && item && !item.hidden && s?.centered !== s.selected) {
@@ -321,20 +352,24 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       if (name.startsWith('frame')) video.pause();
       video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + ({ back: -5, forward: 5, frame: 1 / 30, 'frame-back': -1 / 30 }[name])));
     } else if (name === 'mute' && video) video.muted = !video.muted;
-    else if (name === 'fullscreen' && video) { if (document.fullscreenElement) await document.exitFullscreen(); else await video.requestFullscreen(); }
+    else if (name === 'fullscreen' && video) { if (document.fullscreenElement) await document.exitFullscreen(); else await video.closest('.review-video-stage').requestFullscreen(); }
     else if (name === 'pip' && video) { if (!document.pictureInPictureEnabled) return toast('当前环境不支持画中画。'); if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await video.requestPictureInPicture(); }
     else if (name === 'prev' || name === 'next') {
       const list = s.db.videos.filter((v) => !v.missing), i = list.findIndex((v) => v.id === s.selected) + (name === 'next' ? 1 : -1);
       if (i >= 0 && i < list.length) await selectVideo(list[i].id);
     } else if (name === 'external') await api.reviewExternal(p, s.selected);
     else if (name === 'open-folder') await api.reviewOpenFolder(p);
-    else if (name === 'note-focus') document.querySelector('#review-note-text')?.focus();
+    else if (name === 'note-focus') {
+      selectNotePane(s, 'write');
+      document.querySelector('#review-note-text')?.focus({ preventScroll: true });
+    }
     else if (name === 'capture' && video) {
       if (video.readyState < 2 || !video.videoWidth) return toast('请等待视频画面加载完成。');
       video.pause(); const canvas = document.createElement('canvas'), scale = Math.min(1, 1920 / video.videoWidth);
       canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
       s.positions[s.selected] = { seconds: video.currentTime, playing: false };
+      s.notePane = 'write';
       s.draft = { ...s.draft, seconds: video.currentTime.toFixed(2), screenshot: canvas.toDataURL('image/png') }; draw();
       document.querySelector('#review-note-text')?.focus();
     } else if (name === 'current-time') { if (video) document.querySelector('#review-note-time').value = video.currentTime.toFixed(2); }
@@ -361,6 +396,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       const sameVideo = s.selected === note.videoId && view?.() === 'review' && document.querySelector('#review-video')?.dataset.videoId === note.videoId;
       s.selected = note.videoId;
       s.positions[s.selected] = { seconds: note.seconds, playing: false };
+      if (name === 'edit') s.notePane = 'write';
       s.draft = name === 'edit' ? { ...note, screenshot: '' } : (s.drafts[s.selected] || {});
       skipRemember = true;
       if (view?.() !== 'review') {
@@ -394,7 +430,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     if (!video || !document.querySelector('.review-view') || document.querySelector('.modal-overlay,.review-image-overlay,dialog[open]') || ev.ctrlKey || ev.altKey || ev.metaKey) return;
     const target = ev.target;
     const isEditable = target instanceof Element && target.closest('input,textarea,select,[contenteditable="true"]');
-    const isButton = target instanceof Element && target.closest('button,[role="button"]');
+    const isButton = target instanceof Element && target.closest('button,summary,[role="button"]');
     if ((isEditable || isButton) && target !== video) return;
     if (![' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key)) return;
     ev.preventDefault();
@@ -446,12 +482,10 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       if (!document.querySelector('#review-video')) { draw(); return; }
       const v = selected();
       const template = document.createElement('template'); template.innerHTML = renderReview();
-      for (const selector of ['.review-video-items', '.review-playlist .card-title']) {
+      for (const selector of ['.review-video-items', '.review-playlist .card-title', '.review-note-count', '.review-video-notes']) {
         const host = document.querySelector(selector), next = template.content.querySelector(selector);
         if (host && next) host.innerHTML = next.innerHTML;
       }
-      const list = document.querySelector('.review-video-notes');
-      if (list && v) list.innerHTML = notesHTML(db.notes.filter(n => n.videoId === v.id).sort((a, b) => a.seconds - b.seconds));
       document.querySelectorAll('.review-video-item').forEach(button => {
         const video = db.videos.find(item => item.id === button.dataset.videoId);
         if (video) button.classList.toggle('has-issues', Boolean(video.openCount || video.needsRevision));

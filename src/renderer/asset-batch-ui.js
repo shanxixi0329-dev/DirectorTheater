@@ -30,7 +30,7 @@
     const ui = {
       projectKey: '',
       providers: [], batches: [], selectedId: '', status: null, loading: false, busy: false,
-      loadedKey: '', previews: new Map(), previewLoading: new Set(), previewFailed: new Set(),
+      loadedKey: '', previews: new Map(), previewLoading: new Set(), previewFailed: new Set(), previewObserver: null,
       inspectFull: null,
       archiveInfo: null,
       draft: { providerId: 'magpie', model: 'codex/gpt-image-2', customModel: '', concurrency: 3, batchName: '', queue: null, queueText: '', sourceDir: '' },
@@ -133,7 +133,44 @@
     function setPreview(key, dataUrl) {
       ui.previews.delete(key);
       ui.previews.set(key, dataUrl);
-      while (ui.previews.size > 36) ui.previews.delete(ui.previews.keys().next().value);
+      while (ui.previews.size > 48) ui.previews.delete(ui.previews.keys().next().value);
+    }
+    async function loadPreviewCard(p, batch, card) {
+      if (!p || !batch || !card?.stage_path) return;
+      const key = previewKey(batch.id, card);
+      if (ui.previews.has(key) || ui.previewLoading.has(key) || ui.previewFailed.has(key)) return;
+      ui.previewLoading.add(key);
+      try {
+        const result = await api.assetBatchPreview(p, batch.id, card.id, { thumbnail: true });
+        if (result?.dataUrl) setPreview(key, result.dataUrl);
+        else ui.previewFailed.add(key);
+      } catch {
+        ui.previewFailed.add(key);
+      } finally {
+        ui.previewLoading.delete(key);
+      }
+      if (currentProject()?.projectPath === p.projectPath && ui.selectedId === batch.id) rerender();
+    }
+    function observePreviewCards() {
+      ui.previewObserver?.disconnect();
+      ui.previewObserver = null;
+      const p = currentProject(), batch = selectedBatch();
+      if (!p || !batch?.cards?.length) return;
+      const cards = new Map(batch.cards.map(card => [card.id, card]));
+      const elements = [...document.querySelectorAll('[data-asset-batch-preview-id]')];
+      if (!elements.length) return;
+      if (typeof IntersectionObserver !== 'function') {
+        void loadPreviews();
+        return;
+      }
+      ui.previewObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const card = cards.get(entry.target.dataset.assetBatchPreviewId);
+          if (card) void loadPreviewCard(p, batch, card);
+        }
+      }, { rootMargin: '600px 0px' });
+      for (const element of elements) ui.previewObserver.observe(element);
     }
     async function loadInspectFull(batchId, jobId) {
       const p = currentProject(), batch = selectedBatch();
@@ -305,46 +342,12 @@
     async function loadPreviews(priorityJobId = '') {
       const p = currentProject(), batch = selectedBatch();
       if (!p || !batch?.cards?.length) return;
-      const pendingAll = batch.cards.filter(card => {
-        if (!['staged', 'published', 'stale_parent'].includes(card.state) || !card.stage_path) return false;
-        const key = previewKey(batch.id, card);
-        return !ui.previews.has(key) && !ui.previewLoading.has(key) && !ui.previewFailed.has(key);
-      });
-      if (!pendingAll.length) return;
-      const visibleSet = new Set(filteredCards(batch).map(card => card.id));
-      pendingAll.sort((a, b) => {
-        if (priorityJobId) {
-          if (a.id === priorityJobId) return -1;
-          if (b.id === priorityJobId) return 1;
-        }
-        return Number(visibleSet.has(b.id)) - Number(visibleSet.has(a.id));
-      });
-      const candidates = pendingAll.slice(0, 12);
-      const hasMore = pendingAll.length > candidates.length;
-      let changed = false;
-      await Promise.all(candidates.map(async card => {
-        const key = previewKey(batch.id, card);
-        ui.previewLoading.add(key);
-        try {
-          const result = await api.assetBatchPreview(p, batch.id, card.id, { thumbnail: true });
-          if (result?.dataUrl) {
-            setPreview(key, result.dataUrl);
-            changed = true;
-          } else {
-            ui.previewFailed.add(key);
-            changed = true;
-          }
-        } catch {
-          ui.previewFailed.add(key);
-          changed = true;
-        } finally {
-          ui.previewLoading.delete(key);
-        }
-      }));
-      if (changed && currentProject()?.projectPath === p.projectPath) rerender();
-      if (hasMore && currentProject()?.projectPath === p.projectPath && ui.selectedId === batch.id) {
-        setTimeout(() => { void loadPreviews(); }, 0);
-      }
+      const candidates = priorityJobId
+        ? batch.cards.filter(card => card.id === priorityJobId)
+        : filteredCards(batch).slice(0, 12);
+      await Promise.all(candidates
+        .filter(card => ['staged', 'published', 'stale_parent'].includes(card.state) && card.stage_path)
+        .map(card => loadPreviewCard(p, batch, card)));
     }
 
     function renderProviders() {
@@ -397,7 +400,7 @@
       const acceptedBadge = card.state === 'staged' && card.accepted ? '<span class="asset-batch-accepted">已验收</span>' : '';
       return `<article class="asset-batch-job ${card.state} ${checked ? 'is-checked' : ''}" data-job-card="${input(card.id)}">
         <label class="asset-batch-check" title="勾选此任务以选择性运行"><input type="checkbox" data-asset-batch-check="${input(card.id)}" ${checked ? 'checked' : ''} /></label>
-        <button type="button" class="asset-batch-job-preview" data-action="asset-batch-inspect" data-batch-id="${input(batchId)}" data-job-id="${input(card.id)}" title="点击放大目检细节与完整提示词">
+          <button type="button" class="asset-batch-job-preview" data-action="asset-batch-inspect" data-batch-id="${input(batchId)}" data-job-id="${input(card.id)}" data-asset-batch-preview-id="${input(card.id)}" title="点击放大目检细节与完整提示词">
           ${preview ? `<img src="${preview}" alt="${input(job.name || card.id)}" />` : `<span>${card.stage_path ? (previewFailed ? '预览失败' : '加载中') : '待出图'}</span>`}
         </button>
         <div class="asset-batch-job-main">
@@ -540,12 +543,12 @@
         ? `<div class="asset-batch-codex-bar is-running"><span>自动提取队列：${escape(codexRunningText)}${ui.codex.threadIds.length ? ` · 会话 ${escape(ui.codex.threadIds.at(-1).slice(0, 8))}` : ''}</span><button class="button quiet small" data-action="asset-batch-codex-cancel">取消任务</button></div>`
         : ui.codex.warning ? `<p class="notice asset-batch-codex-status">${escape(ui.codex.warning)}</p>` : '';
       const archiveDesc = ui.archiveInfo?.boundRoot
-        ? `当前发布与读取目录（已绑定本机图库）：<code>${escape(ui.archiveInfo.boundRoot)}</code>`
-        : `当前发布目录（项目默认）：<code>${escape(ui.archiveInfo?.outputRoot || '06 资产/images')}</code>`;
+        ? `归档目录（已绑定图库）：<code>${escape(ui.archiveInfo.boundRoot)}</code>`
+        : `归档目录（项目默认）：<code>${escape(ui.archiveInfo?.outputRoot || '06 资产/images')}</code>`;
       const magpieBadge = ui.magpieStatus
         ? (ui.magpieStatus.online
           ? `<span class="badge pass" title="网关地址 ${input(ui.magpieStatus.baseUrl)} · 可用文本模型 ${ui.magpieStatus.textModels?.length || 0} 个">Magpie 在线 · ${escape(ui.magpieStatus.recommendedModel || 'Codex 通道就绪')}</span>`
-          : `<span class="badge warn" title="${input(ui.magpieStatus.error || '本机网关未运行')}">Magpie 离线（可使用项目 API 或本机 Codex）</span>`)
+          : `<span class="badge warn" title="${input(ui.magpieStatus.error || '本机网关未运行')}">Magpie 离线</span>`)
         : '';
       const activeBatch = selectedBatch();
       const step1Done = Boolean(activeBatch || ui.batches.length);
@@ -556,18 +559,18 @@
           <div>
             <div class="eyebrow">ASSET BATCH · 批量生图工作台</div>
             <h2>全自动资产提取与分层批量生图</h2>
-            <p>无需手写 JSON：直接由本机 Magpie（直连 Codex / 路由组）、项目 API 或「自动制作」资产库自动生成分层生图队列，按 L0 母板 → L1 换装/四视图顺序出图并一键白底归档。</p>
+            <p>自动生成分层生图队列，按 L0 母板 → L1 派生图顺序出图，目检验收后一键白底归档。</p>
           </div>
           <div class="asset-batch-head-actions">
             ${magpieBadge}
             <span class="badge">${ui.loading ? '读取中' : `${ui.batches.length} 个批次`}</span>
-            <button class="button quiet small" data-action="asset-batch-open-settings">图像入口与 Magpie / Codex 设置</button>
+            <button class="button quiet small" data-action="asset-batch-open-settings">图像通道设置</button>
           </div>
         </div>
         <ol class="asset-batch-pipeline-steps" aria-label="生图三步流程">
-          <li class="${step1Done ? 'is-done' : 'is-current'}"><span>1</span><div><strong>自动准备资产队列</strong><small>Magpie / AI 读剧本或直接承接「自动制作」资产库</small></div></li>
-          <li class="${step2Done ? 'is-done' : step1Done ? 'is-current' : ''}"><span>2</span><div><strong>分层生图与目检</strong><small>先出 L0 母板验收，再自动带母板参考出 L1 派生图</small></div></li>
-          <li class="${step3Done ? 'is-done' : step2Done ? 'is-current' : ''}"><span>3</span><div><strong>一键白底校验归档</strong><small>自动转纯白底、SHA-256 核验并回显到本集素材页</small></div></li>
+          <li class="${step1Done ? 'is-done' : 'is-current'}" title="Magpie / AI 读剧本或直接承接「自动制作」资产库"><span>1</span><div><strong>自动准备队列</strong><small>AI / 资产库建批</small></div></li>
+          <li class="${step2Done ? 'is-done' : step1Done ? 'is-current' : ''}" title="先出 L0 母板验收，再自动带母板参考出 L1 派生图"><span>2</span><div><strong>分层生图目检</strong><small>先 L0 母板，再 L1 派生</small></div></li>
+          <li class="${step3Done ? 'is-done' : step2Done ? 'is-current' : ''}" title="自动转纯白底、SHA-256 核验并回显到本集素材页"><span>3</span><div><strong>白底校验归档</strong><small>纯白底入库回显</small></div></li>
         </ol>
         <div class="asset-batch-archive-bar">
           <span class="asset-batch-archive-path">${archiveDesc}</span>
@@ -1295,11 +1298,11 @@
       if (ui.projectKey !== p.projectPath) resetProjectState(p.projectPath);
       const key = `${p.projectPath}|${p.currentEpisode}`;
       if (ui.loadedKey !== key && !ui.loading) void refresh();
-      else if (ui.status) void loadPreviews();
+      else if (ui.status) { observePreviewCards(); void loadPreviews(); }
     }
 
     function invalidate() { ui.loadedKey = ''; if (currentProject()) void refresh(); }
-    function trimCache() { ui.previews.clear(); ui.previewLoading.clear(); ui.inspectFull = null; }
+    function trimCache() { ui.previewObserver?.disconnect(); ui.previewObserver = null; ui.previews.clear(); ui.previewLoading.clear(); ui.inspectFull = null; }
     function isBusy() { return Boolean(ui.busy || ui.codex.running); }
 
     return { render: renderWorkbench, renderModal, afterRender, invalidate, trimCache, action, handleInput, handleChange, isBusy };

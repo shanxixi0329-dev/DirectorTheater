@@ -61,3 +61,31 @@
   .review-layout { grid-template-columns:minmax(130px,170px) minmax(0,1fr); }
 }
 @media (max-width:700px) { .workspace-actions { margin-left:0; flex:1; justify-content:flex-end; } .workspace-bar { gap:7px; } }
+
+/* Keep project context, document tabs and save feedback in the same row. */
+.topbar:has(.workspace-project-bar) { padding: 3px 0 5px; margin-bottom: 6px; }
+.topbar .workspace-project-bar { gap: 5px 12px; margin: 0; padding: 3px 0; }
+.workspace-project-bar .project-select {
+  flex: 0 1 230px; min-width: 100px; width: 16vw; max-width: 230px;
+  padding: 4px 6px; border: 0; color: var(--ink); background: transparent; text-overflow: ellipsis;
+}
+.workspace-quick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-left: auto; }
+.workspace-project-bar .workspace-focus-toggle { padding: 5px; }
+.topbar:has(.workspace-project-bar) .episode-rail { margin-top: 2px; padding-block: 2px; }
+.main:has(.workspace-project-bar) > .membership-banner { margin-bottom: 4px; padding: 2px 8px; }
+#project-command-menu {
+  position: fixed; inset: auto; top: anchor(bottom); right: max(6px, anchor(right));
+  width: min(410px, calc(100vw - 12px)); max-height: 72dvh; overflow: auto;
+  margin: 4px 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--panel); color: var(--ink); box-shadow: 0 6px 22px var(--surface-shadow);
+}
+#project-command-menu .top-actions, #project-command-menu .workspace-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px;
+}
+#project-command-menu .workspace-actions { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+#project-command-menu .workspace-window-menu[open] { flex-basis: 100%; }
+#project-command-menu .workspace-window-popover { position: static; width: 100%; max-height: 34dvh; }
+@media (max-width: 1150px) {
+  .workspace-project-bar .workspace-tab { padding-inline: 8px; }
+  .workspace-project-bar .project-select { flex-basis: 120px; }
+}

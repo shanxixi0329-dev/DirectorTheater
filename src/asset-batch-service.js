@@ -83,7 +83,8 @@ function createAssetBatchService({archiveLibrary, nativeImage} = {}) {
     const dir = disk.batchDir(project,id), key = path.resolve(dir).toLowerCase();
     if (active.has(key)) throw Object.assign(Error('本批次正在运行'),{code:'BATCH_BUSY'});
     let finish;
-    const task = {owner,stop:false,finished:new Promise(resolve=>{finish=resolve;})};
+    const controller = new AbortController();
+    const task = {owner,stop:false,stopReason:'',controller,signal:controller.signal,finished:new Promise(resolve=>{finish=resolve;})};
     active.set(key,task);
     try {
       return await disk.exclusive(dir,'.batch-writer.sqlite',async()=>{
@@ -109,12 +110,19 @@ function createAssetBatchService({archiveLibrary, nativeImage} = {}) {
       if (plan.paused) { plan.paused=false; plan.pause_reason=''; await disk.savePlan(batch); }
       let pauseWrite;
       function trip(reason) {
-        task.stop=true;
         if (!pauseWrite) {
           plan.paused=true; plan.pause_reason=reason;
           pauseWrite=disk.savePlan(batch);
         }
+        task.stop=true;
+        task.stopReason=reason;
+        if (!task.signal.aborted) task.controller.abort();
         return pauseWrite;
+      }
+      async function handleCancelled(c,polling) {
+        const ticket=c.provider_id || null;
+        await disk.saveCard(batch,{...c,state:ticket || polling ? 'pending':'uncertain',provider_id:ticket,
+          resume_poll:false,reason:plan.pause_reason || task.stopReason || '人工暂停'});
       }
       async function handleError(c,error,polling) {
         const code=error.code, reason=String(error.message || code || '图像驱动返回错误');
@@ -161,9 +169,10 @@ function createAssetBatchService({archiveLibrary, nativeImage} = {}) {
       async function one(jobId,polling) {
         const job=jobs.get(jobId);
         let c=cards.get(jobId), response;
+        if (task.stop) return;
         if (polling) {
-          try { response=await driver.poll({id:jobId,provider_id:c.provider_id,attempt_id:c.attempt_id,requested_model:plan.requested_model}); }
-          catch(error){ return handleError(c,error,true); }
+          try { response=await driver.poll({id:jobId,provider_id:c.provider_id,attempt_id:c.attempt_id,requested_model:plan.requested_model,signal:task.signal}); }
+          catch(error){ return error?.code==='ABORT_ERR' || task.signal.aborted ? handleCancelled(c,true) : handleError(c,error,true); }
         } else {
           const refs=await inputFiles(batch,job);
           if (task.stop) return;
@@ -172,8 +181,8 @@ function createAssetBatchService({archiveLibrary, nativeImage} = {}) {
           await disk.saveCard(batch,c);
           if (task.stop) { await disk.saveCard(batch,{...c,state:'queued'}); return; }
           try { response=await driver.submit({...job,prompt:c.prompt_override ?? job.prompt,requested_model:plan.requested_model,
-            attempt_id:c.attempt_id,reference_files:refs.files}); }
-          catch(error){ return handleError(c,error,false); }
+            attempt_id:c.attempt_id,reference_files:refs.files,signal:task.signal}); }
+          catch(error){ return error?.code==='ABORT_ERR' || task.signal.aborted ? handleCancelled(c,false) : handleError(c,error,false); }
         }
         await result(job,c,response);
       }
@@ -193,7 +202,7 @@ function createAssetBatchService({archiveLibrary, nativeImage} = {}) {
         await wave(ready,false);
         await reconcile(batch);
       }
-      if (task.stop) await trip(plan.pause_reason || '人工暂停');
+      if (task.stop) await trip(plan.pause_reason || task.stopReason || '人工暂停');
       const finalSnapshot = visible(batch, { includePrompts: true });
       options.onProgress?.({ batchId: id, ...finalSnapshot });
       return finalSnapshot;
@@ -295,12 +304,12 @@ function createAssetBatchService({archiveLibrary, nativeImage} = {}) {
   }
   async function pause(project,id) {
     const task=active.get(path.resolve(disk.batchDir(project,id)).toLowerCase());
-    if(task){task.stop=true;await task.finished;}
+    if(task){task.stop=true;task.stopReason='人工暂停';if(!task.signal.aborted)task.controller.abort();await task.finished;}
     return mutate(project,id,null,async b=>{b.plan.paused=true;b.plan.pause_reason ||= '人工暂停';await disk.savePlan(b);});
   }
   async function stopAll() {
     const tasks=[...active.values()];
-    for(const task of tasks)task.stop=true;
+    for(const task of tasks){task.stop=true;task.stopReason='人工暂停';if(!task.signal.aborted)task.controller.abort();}
     await Promise.all(tasks.map(t=>t.finished));
   }
   return { create:disk.createBatch, list, inspect, preview, run, accept, acceptMany, adopt, retry, retryDeferred, pause, stopAll,

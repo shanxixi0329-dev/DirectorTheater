@@ -10,10 +10,10 @@
 
 未签名的本机构建可能触发 Windows SmartScreen 提示。[微软 SmartScreen 说明](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
-从 GitHub 下载时，使用同一发布页提供的 `SHA256SUMS.txt` 核对安装程序。以下命令以 V0.1.15 构建文件名为例，运行时请填入实际下载的文件名。[Windows 安装包下载](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)
+从 GitHub 下载时，使用同一发布页提供的 `SHA256SUMS.txt` 核对安装程序。以下命令以 V0.1.17 构建文件名为例，运行时请填入实际下载的文件名。[Windows 安装包下载](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\DirectorTheater-Setup-0.1.15-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\DirectorTheater-Setup-0.1.17-win-x64.exe'
 ```
 
 ## 从哪里开始？

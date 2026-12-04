@@ -1,51 +1,131 @@
-"""Bind the original short-drama review window to a DirectorTheater run."""
+"""Run the packaged review engine for DirectorTheater without creating a window."""
 
+import ctypes
+from html import escape
+import io
 import json
+import os
 from pathlib import Path
 import sys
+import threading
 
 
-def descendants(widget):
-    for child in widget.winfo_children():
-        yield child
-        yield from descendants(child)
+def save_result(directory, status, error=""):
+    temporary = directory / "worker-result.tmp"
+    temporary.write_text(json.dumps({"status": status, "error": error}, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(directory / "worker-result.json")
 
 
-def launch(original_code):
-    app_module = {"__name__": "director_theater_review", "__file__": __file__}
-    exec(original_code, app_module)
-    if len(sys.argv) == 1:
-        return app_module["main"]()
-    if len(sys.argv) != 3 or sys.argv[1] != "--director-theater-run":
-        raise ValueError("初审启动参数无效。请从导演台打开。")
+def label_report_models(output, model):
+    label = "请求模型 " + escape(model)
+    for report in [output / "report.html", *output.glob("adapt_*.html")]:
+        if not report.is_file():
+            continue
+        source = report.read_text(encoding="utf-8")
+        updated = source.replace("模型 qwen-plus（temp 0.1）｜", label + "｜", 1) if report.name == "report.html" else source.replace(
+            "· 模型 qwen-plus(temp 0.1)", "· " + label, 1)
+        if updated != source:
+            temporary = report.with_suffix(".tmp")
+            temporary.write_text(updated, encoding="utf-8")
+            temporary.replace(report)
 
-    manifest = Path(sys.argv[2]).resolve(strict=True)
-    record = json.loads(manifest.read_text(encoding="utf-8"))
-    name = record.get("inputName", "")
-    if (manifest.name != "run.json" or record.get("version") != 1
-            or manifest.parent.name != record.get("id") or Path(name).name != name
-            or Path(name).suffix.lower() not in {".txt", ".docx"}):
-        raise ValueError("无法读取本轮来稿。请从导演台重新打开初审。")
+
+class RunLog(io.TextIOBase):
+    def __init__(self, stream, key):
+        self.stream = stream
+        self.key = key
+
+    def write(self, text):
+        safe_text = text.replace(self.key, "[API Key]") if self.key else text
+        self.stream.write(safe_text)
+        self.stream.flush()
+        return len(text)
+
+    def flush(self):
+        self.stream.flush()
+
+
+def watch_run(directory, parent_pid, finished, finish):
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    parent = kernel.OpenProcess(0x00100000, False, parent_pid) if parent_pid else None
+    try:
+        while not finished.is_set():
+            if (directory / "cancel").exists() or (parent and kernel.WaitForSingleObject(parent, 0) == 0):
+                try:
+                    stopped = finish("cancelled")
+                except OSError:
+                    stopped = True
+                if stopped:
+                    os._exit(2)
+                return
+            finished.wait(0.2)
+    finally:
+        if parent:
+            kernel.CloseHandle(parent)
+
+
+def run(manifest):
     directory = manifest.parent
-    source = directory / "输入" / name
-    output = directory / "报告"
-    if not source.is_file() or not output.is_dir():
-        raise FileNotFoundError("本轮的来稿或报告目录已移动。请从导演台重新打开初审。")
+    key = os.environ.pop("DIRECTOR_SCREENING_API_KEY", "")
+    parent_pid = int(os.environ.pop("DIRECTOR_SCREENING_PARENT_PID", "0") or 0)
+    finished = threading.Event()
+    result_lock = threading.Lock()
 
-    root = app_module["tk"].Tk()
-    app = app_module["App"](root)
-    ttk = app_module["ttk"]
-    app.mode.set("single")
-    app.in_var.set(str(source))
-    app.out_var.set(str(output))
-    root.title(f"项目初审 · {record['projectTitle']} · 短剧二审")
-    for widget in descendants(root):
-        if isinstance(widget, ttk.Entry) and str(widget.cget("textvariable")) in {str(app.in_var), str(app.out_var)}:
-            widget.state(["readonly"])
-        elif isinstance(widget, ttk.Radiobutton) and str(widget.cget("variable")) == str(app.mode):
-            widget.state(["disabled"])
-        elif isinstance(widget, ttk.Button) and str(widget.cget("command")).endswith(("_pick_input", "_pick_out")):
-            widget.state(["disabled"])
+    def finish(status, error=""):
+        with result_lock:
+            if finished.is_set():
+                return False
+            save_result(directory, status, error)
+            finished.set()
+            return True
 
-    root.after_idle(lambda: (directory / ".window-ready").touch())
-    root.mainloop()
+    with (directory / "progress.log").open("a", encoding="utf-8", buffering=1) as file:
+        original_stdout, original_stderr = sys.stdout, sys.stderr
+        sys.stdout = sys.stderr = RunLog(file, key)
+        try:
+            record = json.loads(manifest.read_text(encoding="utf-8"))
+            names = record["inputNames"]
+            if record["version"] != 2 or directory.name != record["id"] or not names:
+                raise ValueError("无法读取本轮的初审配置。")
+            if any(not isinstance(name, str) or name != Path(name).name or Path(name).suffix.lower() not in {".txt", ".docx"}
+                   for name in names):
+                raise ValueError("来稿文件名无效。")
+            novels = [directory / "输入" / name for name in names]
+            output = directory / "报告"
+            if any(not novel.is_file() for novel in novels) or not output.is_dir():
+                raise ValueError("本轮来稿或报告目录已移动。")
+            if (directory / "cancel").exists():
+                finish("cancelled")
+                return 2
+            threading.Thread(target=watch_run, args=(directory, parent_pid, finished, finish), daemon=True).start()
+
+            import pipeline
+            import redlines
+            redlines.CONFIG = directory / "redlines.json"
+            options = record["options"]
+            sheet = directory / "红果数据.xlsx" if record.get("hasSheet") else None
+            pipeline.run(novels, output, key, xlsx=sheet, adapt=options["adapt"], model=options["model"],
+                         base_url=options["baseUrl"], progress=print)
+            if not (output / "report.html").is_file() or not (output / "summary.json").is_file():
+                raise RuntimeError("原版引擎没有生成完整的初审报告。")
+            label_report_models(output, options["model"])
+            finish("completed")
+            return 0
+        except Exception as error:
+            message = str(error)
+            if key:
+                message = message.replace(key, "[API Key]")
+            print(message)
+            finish("failed", message[:1500])
+            return 1
+        finally:
+            finished.set()
+            sys.stdout, sys.stderr = original_stdout, original_stderr
+
+
+if len(sys.argv) == 3 and sys.argv[1] == "--director-theater-worker":
+    sys.exit(run(Path(sys.argv[2]).resolve(strict=True)))

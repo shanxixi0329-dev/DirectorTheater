@@ -38,8 +38,7 @@ def bind_executable(image, bridge):
                 original = zlib.decompress(original)
             if len(original) != raw_size:
                 raise ValueError("无法读取短剧二审入口。")
-            wrapper = bridge + f"\n\nimport marshal\nlaunch(marshal.loads({original!r}))\n"
-            compiled = marshal.dumps(compile(wrapper, "project-screening-bridge.py", "exec"))
+            compiled = marshal.dumps(compile(bridge, "project-screening-bridge.py", "exec"))
             payload = zlib.compress(compiled, 9)
             TOC_ENTRY.pack_into(toc, cursor, size, toc_offset, len(payload), len(compiled), 1, kind)
             cookie = COOKIE.pack(MAGIC, length + len(payload), toc_offset + len(payload), toc_size, python_version, library)
@@ -66,7 +65,7 @@ def main():
     with TemporaryDirectory(prefix=".screening-build-", dir=destination.parent) as temporary:
         staging = Path(temporary) / destination.name
         staging.mkdir()
-        (staging / "project-screening.exe").write_bytes(executable)
+        (staging / "screening-engine.exe").write_bytes(executable)
         for name in ("redlines.json", "hongguo.db"):
             neighbor = source.with_name(name)
             if neighbor.is_file():

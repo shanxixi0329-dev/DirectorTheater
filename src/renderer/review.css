@@ -5,74 +5,122 @@
 .review-status-list{margin-top:16px}.review-status-list summary{cursor:pointer;font-weight:600}.review-status-table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}.review-status-table td,.review-status-table th{text-align:left;padding:10px;border-bottom:1px solid var(--line)}
 .review-export-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px}.review-export-controls label{display:flex;align-items:center;gap:8px;font-size:13px}.review-export-controls select{min-width:180px;max-width:100%;padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--input-bg,var(--panel));color:var(--ink)}.review-export-controls p{flex-basis:100%;margin:0}.review-export-controls #review-export-count{margin:0}.review-export-controls .button{margin-left:auto}.review-note-filters input{min-width:0}.review-status-list{overflow:auto}
 
-/* The screening page is a video workspace: keep the player above the fold and
-   let the playlist and notes use the remaining width. The orientation marker
-   is set after metadata loads so portrait and landscape clips get different
-   presentation rules without changing playback controls. */
-.review-view { max-width: none; min-height: calc(100vh - 108px); }
-.review-view > .page-heading { margin-bottom: 7px; align-items: center; }
-.review-view > .page-heading h1 { font-size: clamp(24px, 2.3vw, 34px); }
-.review-view > .page-heading .hint { margin: 4px 0 0; }
-.review-view .review-folder-path { max-width: 100%; margin: 0 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-view .review-layout { grid-template-columns: minmax(208px, 242px) minmax(0, 1fr); gap: 12px; min-height: calc(100vh - 176px); align-items: stretch; }
-.review-view .review-playlist { position: sticky; top: 10px; max-height: calc(100vh - 188px); min-height: 0; display: flex; flex-direction: column; padding: 12px; }
-.review-view .review-playlist .card-title { margin-bottom: 7px; }
-.review-view .review-playlist input { margin: 5px 0 8px; }
-.review-view .review-video-items { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
-.review-view .review-player-column { min-height: 0; gap: 10px; }
-.review-view .review-player-card { min-height: 0; padding: 12px; }
-.review-view .review-current-head { margin-bottom: 2px; }
-.review-view .review-current-head h2 { max-width: min(68vw, 760px); }
-.review-view .review-video-stage { display: grid; place-items: center; width: 100%; height: min(72vh, calc(100vh - 298px), 820px); min-height: 320px; margin: 7px 0 8px; border: 1px solid #27322f; background: #070a0a; }
-.review-view .review-video-stage video { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
-.review-view .review-video-stage[data-orientation="portrait"] { height: min(78vh, calc(100vh - 262px), 860px); background: radial-gradient(circle at 50% 45%, #16221e, #070a0a 68%); }
-.review-view .review-video-stage[data-orientation="portrait"] video { width: auto; max-width: 100%; height: 100%; }
-.review-view .review-video-stage[data-orientation="landscape"] { background: #070a0a; }
-.review-view .review-video-stage[data-orientation="unknown"] video { max-height: 100%; }
-.review-view .review-timeline { gap: 10px; }
-.review-view .review-controls { gap: 7px; margin: 7px 0; }
-.review-view .review-controls label { min-height: 28px; }
-.review-view .review-decision { margin-top: 5px; padding-top: 9px; }
-.review-view .review-note-form { padding: 12px; }
-.review-view .review-note-form .card-title { margin-bottom: 7px; }
-html[data-theme="dark"] .review-view .review-video-stage { border-color: #33453d; box-shadow: inset 0 0 0 1px #0005; }
-html[data-theme="dark"] .review-view .review-video-stage[data-orientation="portrait"] { background: radial-gradient(circle at 50% 45%, #1a2d26, #070a0a 70%); }
-@media (max-width: 1000px) {
-  .review-view .review-layout { grid-template-columns: minmax(190px, 220px) minmax(0, 1fr); }
-  .review-view .review-video-stage { height: min(68vh, calc(100vh - 300px), 700px); }
+/* Give the review surface the space left by the actual window header. */
+.shell:has(.review-view) { height: 100dvh; min-height: 0; grid-template-rows: minmax(0, 1fr); overflow: clip; }
+.shell:has(.review-view) > .main { display: flex; flex-direction: column; min-height: 0; height: 100%; padding-bottom: 8px; }
+.main:has(.review-view) > .topbar { flex: none; margin-bottom: 6px; }
+.review-view { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
+.review-view > .notice { max-height: 15%; overflow: auto; margin: 0 0 4px; }
+.review-view .review-layout {
+  flex: 1; min-height: 0; gap: 8px; align-items: stretch;
+  grid-template-columns: clamp(184px, 22%, 254px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, min(62%, 330px));
+  grid-template-areas: "list player" "notes player";
 }
-@media (max-width: 780px) {
-  .review-view { min-height: 0; }
-  .review-view > .page-heading { margin-bottom: 10px; }
-  .review-view .review-layout { grid-template-columns: 1fr; min-height: 0; }
-  .review-view .review-playlist { position: static; max-height: 260px; }
-  .review-view .review-video-items { max-height: 180px; }
-  .review-view .review-video-stage, .review-view .review-video-stage[data-orientation="portrait"] { height: min(72vh, calc(100vh - 330px), 700px); min-height: 240px; }
-  .review-view .review-controls { margin: 5px 0; }
+.review-view .review-layout:not(:has(.review-secondary-dock)) { grid-template-rows: minmax(0, 1fr); grid-template-areas: "list player"; }
+.review-view .review-layout[data-orientation="portrait"] {
+  grid-template-columns: minmax(0, 1fr) clamp(184px, 24%, 268px);
+  grid-template-areas: "player list" "player notes";
 }
+@container (min-width: 930px) {
+  .review-view .review-layout[data-orientation="portrait"] {
+    grid-template-columns: clamp(160px, 13%, 208px) minmax(0, 1fr) clamp(220px, 21%, 300px);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "list player notes";
+  }
+}
+.review-view .review-layout > .card { min-width: 0; min-height: 0; margin: 0; padding: 8px; }
+.review-view .review-playlist, .review-secondary-dock { display: flex; flex-direction: column; gap: 6px; }
+.review-view .review-playlist { position: static; grid-area: list; overflow: hidden; }
+.review-view .review-playlist .card-title { margin: 0; flex-wrap: wrap; gap: 4px; }
+.review-view .review-playlist input { flex: none; margin: 0; padding: 5px 7px; font-size: 12px; }
+.review-view .review-video-items, .review-view .review-video-notes, .review-view .review-note-form {
+  min-height: 0; max-height: none; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.review-view .review-video-items { flex: 1; }
+.review-view .review-video-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 4px;
+  padding: 5px 6px; margin: 1px 0; border-radius: 6px; font-size: 12px;
+}
+.review-view .review-video-item[hidden], .review-view [hidden] { display: none; }
+.review-video-item strong, .review-video-item span, .review-view .review-current-head h2 {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.review-view .review-video-item small { grid-row: 1; grid-column: 2; font-size: 10px; }
+.review-view .review-video-item span { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+.review-view .review-playlist-actions { display: flex; flex-wrap: wrap; gap: 2px; padding-top: 4px; border-top: 1px solid var(--line); }
+.review-view .button.small, .review-view .review-note-form .button { min-height: 25px; padding: 3px 7px; font-size: 11px; line-height: 1.3; }
+.review-view .review-player-card {
+  grid-area: player; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 5px;
+}
+.review-view .review-current-head, .review-view .review-current-head > div { gap: 5px; margin: 0; }
+.review-view .review-current-head > div:first-child { flex: 1 1 80px; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; }
+.review-view .review-current-head h2 { font-size: 14px; }
+.review-aspect { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.review-view .review-aspect select { max-width: 150px; padding: 3px 5px; font-size: 12px; }
+.review-view .review-pane-switch { display: flex; align-items: center; gap: 2px; }
+.review-view .review-pane-switch .button[aria-pressed="true"] { background: var(--green); color: white; }
+.review-view .review-video-stage {
+  position: relative; display: grid; place-items: center; container-type: size;
+  min-height: 0; min-width: 0; margin: 0; background: #141918; border-radius: 7px;
+}
+/* Fit the selected frame inside both stage dimensions. object-fit controls the image inside that frame. */
+.review-view .review-video-stage video {
+  width: min(100cqw, calc(100cqh * var(--review-aspect)));
+  height: min(100cqh, calc(100cqw / var(--review-aspect)));
+  object-fit: contain; background: #000;
+}
+.review-exit-fullscreen { position: absolute; top: 8px; right: 8px; }
+.review-video-stage:not(:fullscreen) > .review-exit-fullscreen { display: none; }
+.review-view .review-player-card > .review-empty { grid-row: 1 / -1; align-self: center; }
+.review-view .review-transport { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 8px; }
+.review-view .review-timeline { order: -1; flex: 0 0 100%; flex-wrap: nowrap; gap: 8px; }
+.review-view .review-timeline input { flex: 1; }
+.review-view .review-controls, .review-view .review-decision { margin: 0; padding: 0; gap: 3px; border: 0; }
+.review-view .review-controls label { gap: 4px; white-space: nowrap; font-size: 11px; }
+.review-view .review-controls select, .review-view .review-controls input[type=number] {
+  min-width: 0; max-width: 100%; padding: 3px; height: 26px; border: 1px solid var(--line);
+  border-radius: 5px; color: var(--ink); background: var(--input-bg,var(--panel)); font-size: 12px;
+}
+.review-view .review-more summary { padding: 4px 6px; cursor: pointer; color: var(--muted); font-size: 11px; }
+.review-view .review-more > .review-controls {
+  position: absolute; z-index: 4; bottom: 100%; left: 0; width: min(360px, 100%); max-height: 36dvh; overflow: auto;
+  padding: 10px; gap: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 4px 18px #0003;
+}
+.review-view .review-more .hint { margin: 0; }
+.review-view .review-secondary-dock { grid-area: notes; }
+.review-view .review-pane-switch { flex: none; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.review-view .review-note-form .review-controls { gap: 4px; }
+.review-view .review-note-form input[type=number] { width: 57px; }
+.review-view .review-note-form label:has(#review-note-shot) { max-width: 100%; }
+.review-view .review-note-form .field { margin: 6px 0; }
+.review-view .review-note-form textarea { width: 100%; resize: none; min-height: 48px; height: clamp(48px, 8vh, 90px); padding: 6px; }
+.review-view .review-note-form .form-actions { margin: 0; justify-content: flex-start; gap: 5px; }
+.review-view .review-draft-image { max-height: 52px; margin: 4px 0 0; }
+.review-view .review-note { margin: 0 0 5px; padding: 7px; }
+.review-view .review-video-notes .form-actions { flex-wrap: wrap; gap: 3px; }
+.review-view .review-empty { padding: 12px; }
+/* Project and window commands stay available above the compact episode rail. */
+.main:has(.review-view) > .topbar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 3px 0; }
+.main:has(.review-view) .episode-rail { flex: 1 1 160px; min-width: 0; margin: 0; padding: 0; }
+.main:has(.review-view) :is(.project-switch-status,.workspace-update-notice) { flex-basis: 100%; order: 1; }
+.main:has(.review-view) > .membership-banner { margin: 0 0 3px; padding: 2px 8px; }
+#review-project-tools {
+  position: fixed; position-anchor: auto; inset: auto; top: anchor(bottom); right: auto;
+  left: clamp(8px, anchor(left), calc(100vw - min(800px, 94vw) - 8px));
+  width: min(800px, 94vw); max-height: 70dvh; overflow: auto; margin: 4px 0;
+  padding: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 9px; box-shadow: 0 8px 28px #0004;
+}
+#review-project-tools .workspace-bar { margin: 4px 0 0; }
 
-/* Stable screening workspace: keep the playlist and video controls usable together. */
-.review-workspace-heading { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px; margin:0 0 8px; }
-.review-workspace-heading > strong { font-size:18px; white-space:nowrap; }
-.review-workspace-heading .review-folder-path { min-width:0; margin:0; }
-.review-view .review-layout { grid-template-columns:minmax(220px,260px) minmax(0,1fr); height:var(--review-workspace-height,calc(100vh - 180px)); min-height:420px; align-items:stretch; }
-.review-view .review-playlist { position:relative; top:auto; height:100%; max-height:none; min-height:0; overflow:hidden; }
-.review-view .review-video-items { max-height:none; min-height:0; flex:1 1 auto; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
-.review-view .review-player-column { height:100%; min-height:0; overflow:visible; gap:10px; }
-.review-view .review-player-card { display:flex; flex-direction:column; flex:0 0 auto; min-height:0; padding:12px; overflow:visible; }
-.review-view .review-player-card > .review-current-head { order:1; }
-.review-view .review-player-card > .review-transport { order:2; }
-.review-view .review-player-card > .review-video-stage { order:3; }
-.review-view .review-transport { display:flex; flex-direction:column; gap:5px; }
-.review-view .review-transport .review-primary-controls { margin:0; padding:5px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
-.review-view .review-transport .review-timeline { margin:0; }
-.review-view .review-transport .review-decision { margin:0; padding:5px 0 0; border-top:0; }
-.review-view .review-more { position:relative; }
-.review-view .review-more summary { cursor:pointer; padding:5px 8px; border:1px solid var(--line); border-radius:6px; color:var(--muted); font-size:11px; }
-.review-view .review-more > .review-controls { margin:6px 0 0; padding:6px; border:1px solid var(--line); border-radius:7px; background:var(--surface-soft,var(--soft)); }
-.review-view .review-video-stage { height:min(65vh,calc(var(--review-workspace-height,700px) - 190px),720px); min-height:260px; margin:5px 0 0; }
-.review-view .review-video-stage[data-orientation="portrait"] { height:min(70vh,calc(var(--review-workspace-height,700px) - 150px),760px); }
-.review-view .review-video-stage video { height:100%; width:100%; }
-.review-view .review-video-stage[data-orientation="portrait"] video { width:auto; max-width:100%; height:100%; }
-.review-view .review-video-item.current { scroll-margin-block:35%; }
-@media(max-width:900px){.review-workspace-heading{grid-template-columns:1fr}.review-workspace-heading .form-actions{justify-content:flex-start}.review-view .review-layout{height:auto;min-height:0;grid-template-columns:1fr}.review-view .review-playlist{height:240px}.review-view .review-video-items{max-height:170px}.review-view .review-video-stage,.review-view .review-video-stage[data-orientation="portrait"]{height:min(66vh,650px);min-height:240px}}
+#review-project-tools:has(.workspace-window-menu[open]) { overflow: visible; }
+#review-project-tools .workspace-window-popover { max-height: min(40dvh, 360px); }
+@media (max-width: 1000px) {
+  .shell:has(.review-view):not(.workspace-focus-mode) { grid-template-columns: min(var(--sidebar-width), 19vw) minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .shell:has(.review-view) { display: grid; }
+  .shell:has(.review-view) > .sidebar { height: 100dvh; overflow: hidden; }
+  .shell:has(.review-view) > .sidebar > .nav { grid-template-columns: minmax(0, 1fr); flex: 1; overflow: auto; }
+}

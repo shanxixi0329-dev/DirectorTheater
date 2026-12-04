@@ -7,7 +7,7 @@
 **面向短剧与 AI 漫剧制作人员的 Windows 桌面工作台——从改稿到审片，专注这一集。**
 
 [![官网与在线演示](https://img.shields.io/badge/官网与在线演示-立即访问-d99445?style=for-the-badge)](https://director-theater-share.shanxixi0329.chatgpt.site/#demo)
-[![源码版本](https://img.shields.io/badge/源码-V0.1.15-1f6a5c?style=for-the-badge)](CHANGELOG.md)
+[![源码版本](https://img.shields.io/badge/源码-V0.1.17-1f6a5c?style=for-the-badge)](CHANGELOG.md)
 [![免费试用](https://img.shields.io/badge/公开版-7%20天编辑试用-2d3748?style=for-the-badge)](docs/activation.md)
 
 [官网与视频演示](https://director-theater-share.shanxixi0329.chatgpt.site/#demo) · [下载 Windows x64 安装包](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest) · [图文上手](docs/quickstart.md) · [会员激活](docs/activation.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [隐私说明](PRIVACY.md)
@@ -124,9 +124,11 @@ npm start
 
 ### 项目初审组件
 
-「项目初审」可使用本机的短剧二审 Windows 程序。使用 Python 3.12 运行 `scripts/build-project-screening.py <短剧二审.exe> <导演台 resources 下的新 project-screening 目录>`。脚本会核对兼容版本，生成本机启动组件并复制同目录下的红线规则与行情库。短剧二审程序及其数据由使用者提供，运行初审的电脑需各自准备组件。
+从顶栏「项目初审」、欢迎页「新来稿初审」或「文件」菜单打开内置初审。可以在建项前选取单份来稿或批量文件夹，配置模型和红线，在导演台内查看初审进度、总报告及分季规划。
 
-从欢迎页选「新来稿初审」可带着来稿建项，已有项目可从侧栏打开「项目初审」。每轮采用打开小程序时的来稿快照，初审报告和分季规划随项目保存在 `08 项目初审`。模型和密钥在短剧二审窗口中配置。
+初审记录先保存在本机。审完可归档到已有项目的 `08 项目初审`，单份来稿还可带着报告建项。既有项目的初审报告可在「初审记录」中选择对应项目查看。
+
+本地构建时，用 Python 3.12 执行 `scripts/build-project-screening.py <短剧二审.exe> <导演台 resources 下的新 project-screening 目录>`。脚本核对程序版本，生成 `screening-engine.exe` 并复制同目录的红线规则和行情库。短剧二审程序及数据由使用者提供。
 
 ## 跨电脑同步
 

@@ -6,6 +6,7 @@ const path = require('node:path');
 function createLocalSecrets({ userData, safeStorage, keyFn = (p) => String(p || '').toLowerCase(), writeAtomic }) {
   let cache = null;
   let cachePath = '';
+  let saveQueue = Promise.resolve();
 
   const secretsFilePath = () => path.join(userData(), 'ai-runner-secrets.json');
 
@@ -95,14 +96,15 @@ function createLocalSecrets({ userData, safeStorage, keyFn = (p) => String(p || 
     return clone;
   }
 
-  async function saveProjectSecrets(project) {
+  async function saveProjectSecretsNow(project) {
     if (!project?.projectPath) return false;
     const pKey = keyFn(project.projectPath);
     if (!pKey) return false;
     const store = loadStoreSync();
-    const prev = store.projects[pKey] && typeof store.projects[pKey] === 'object'
+    const stored = store.projects[pKey] && typeof store.projects[pKey] === 'object'
       ? store.projects[pKey]
       : { activeKey: '', profiles: {} };
+    const prev = { activeKey: stored.activeKey || '', profiles: { ...(stored.profiles || {}) } };
     const nextProfiles = { ...(prev.profiles || {}) };
     let changed = false;
 
@@ -133,13 +135,19 @@ function createLocalSecrets({ userData, safeStorage, keyFn = (p) => String(p || 
 
     if (!changed) return false;
     const nextEntry = { activeKey: prev.activeKey || '', profiles: nextProfiles, updatedAt: new Date().toISOString() };
+    const nextStore = structuredClone(store);
     if (!nextEntry.activeKey && !Object.keys(nextEntry.profiles).length) {
-      delete store.projects[pKey];
+      delete nextStore.projects[pKey];
     } else {
-      store.projects[pKey] = nextEntry;
+      nextStore.projects[pKey] = nextEntry;
     }
-    await persistStore(store);
+    await persistStore(nextStore);
     return true;
+  }
+  function saveProjectSecrets(project) {
+    const operation = saveQueue.catch(() => {}).then(() => saveProjectSecretsNow(project));
+    saveQueue = operation;
+    return operation;
   }
 
   async function hydrateProjectSecrets(project) {

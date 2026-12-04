@@ -1,0 +1,1430 @@
+/* ==========================================================================
+   DirectorTheater Editorial & Ink-Precision Layer (V0.1.14 Refinement)
+   Loads LAST in index.html, right after ui-moments.css.
+   - Light & Morandi: Open Editorial (calm whitespace, crisp hairlines, open lists)
+   - Dark: Ink Precision (matte low-glare elevation, restrained highlights, neutral asset canvas)
+   Hard invariants:
+   - NEVER touch .semantic-editor / .highlight-layer metrics, typography, or padding
+   - NEVER apply transform to workspace, editor, video, iframe, sticky, or modal containers
+   - ZERO external URLs / ZERO heavy full-screen backdrop-filter blurs
+   ========================================================================== */
+
+:root {
+  --ed-hairline: rgba(20, 24, 22, 0.085);
+  --ed-hairline-strong: rgba(20, 24, 22, 0.16);
+  --ed-hover: rgba(20, 24, 22, 0.032);
+  --ed-tint-emerald: color-mix(in srgb, var(--studio-emerald, #267855) 7%, var(--studio-card, #ffffff));
+  --ed-tint-emerald-strong: color-mix(in srgb, var(--studio-emerald, #267855) 13%, var(--studio-card, #ffffff));
+  --ed-tint-amber: color-mix(in srgb, var(--amber, #9a6518) 8%, var(--studio-card, #ffffff));
+  --ed-tint-gold: color-mix(in srgb, var(--studio-gold, #b07d3c) 8%, var(--studio-card, #ffffff));
+  --ed-pill-bg: color-mix(in srgb, var(--studio-well, #f1f0ec) 85%, transparent);
+}
+
+:root[data-theme="dark"] {
+  --ed-hairline: rgba(255, 255, 255, 0.078);
+  --ed-hairline-strong: rgba(255, 255, 255, 0.155);
+  --ed-hover: rgba(255, 255, 255, 0.036);
+  --ed-tint-emerald: color-mix(in srgb, var(--studio-emerald, #6ee7b7) 7%, var(--studio-card, #14171a));
+  --ed-tint-emerald-strong: color-mix(in srgb, var(--studio-emerald, #6ee7b7) 13%, var(--studio-card, #14171a));
+  --ed-tint-amber: color-mix(in srgb, var(--amber, #d69c46) 9%, var(--studio-card, #14171a));
+  --ed-tint-gold: color-mix(in srgb, var(--studio-gold, #e2bd7e) 8%, var(--studio-card, #14171a));
+  --ed-pill-bg: rgba(255, 255, 255, 0.048);
+}
+
+:root[data-theme="morandi"] {
+  --ed-hairline: rgba(36, 48, 43, 0.11);
+  --ed-hairline-strong: rgba(36, 48, 43, 0.2);
+  --ed-hover: rgba(36, 48, 43, 0.042);
+  --ed-tint-emerald: color-mix(in srgb, var(--studio-emerald, #3e6b58) 8%, var(--studio-card, #f1f3ee));
+  --ed-tint-emerald-strong: color-mix(in srgb, var(--studio-emerald, #3e6b58) 14%, var(--studio-card, #f1f3ee));
+  --ed-tint-amber: color-mix(in srgb, var(--amber, #9a6518) 9%, var(--studio-card, #f1f3ee));
+  --ed-tint-gold: color-mix(in srgb, var(--studio-gold, #a07d4f) 9%, var(--studio-card, #f1f3ee));
+  --ed-pill-bg: rgba(36, 48, 43, 0.055);
+}
+
+/* --- Tabular Precision & Editorial Headings --- */
+.metric,
+.episode-rail-scroll > button,
+.director-progress-pill,
+.director-stage-index,
+.flow-step-num,
+.asset-batch-progress-meta,
+.asset-batch-pill span,
+.recent-projects-head span {
+  font-variant-numeric: tabular-nums;
+}
+
+.page-heading {
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--ed-hairline);
+}
+
+.page-heading h1 {
+  letter-spacing: -0.022em;
+}
+
+/* ==========================================================================
+   P1-A: Welcome Screen (Empty Shell Calmness + Single-Focus Hero + Open Recent)
+   ========================================================================== */
+.shell.is-empty-shell .workspace-bar,
+.shell.is-empty-shell .topbar [data-view="generate"] {
+  display: none;
+}
+
+.shell.is-empty-shell .topbar {
+  box-shadow: none;
+  border-bottom: 1px solid var(--ed-hairline);
+  padding-bottom: 10px;
+}
+
+.shell.is-empty-shell .topbar-row .project-select {
+  opacity: 0.72;
+}
+
+.shell.is-empty-shell .topbar-row .project-select:hover,
+.shell.is-empty-shell .topbar-row .project-select:focus {
+  opacity: 1;
+}
+
+.project-welcome {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: clamp(24px, 4.2vw, 52px) 22px 48px;
+}
+
+.project-welcome-head {
+  margin-bottom: 26px;
+}
+
+.project-welcome-head .eyebrow {
+  letter-spacing: 0.14em;
+  opacity: 0.85;
+}
+
+.project-welcome .project-welcome-head h1 {
+  margin: 8px 0 10px;
+  font-size: clamp(26px, 2.7vw, 34px);
+  line-height: 1.2;
+  letter-spacing: -0.028em;
+  font-weight: 700;
+}
+
+.project-welcome-head .lead {
+  margin: 0;
+  max-width: 560px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+html[data-theme] .project-welcome .project-entry-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 14px !important;
+  margin-top: 0 !important;
+  align-items: stretch;
+}
+
+html[data-theme] .project-welcome .project-entry {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 20px 22px !important;
+  border: 1px solid var(--ed-hairline-strong) !important;
+  border-radius: 14px !important;
+  background: var(--studio-card, var(--panel)) !important;
+  box-shadow: none !important;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+html[data-theme] .project-welcome .project-entry:hover,
+html[data-theme] .project-welcome .project-entry:focus-visible {
+  transform: none;
+  border-color: color-mix(in srgb, var(--studio-emerald, var(--green)) 52%, var(--ed-hairline-strong)) !important;
+  background: var(--ed-tint-emerald) !important;
+  box-shadow: 0 8px 24px -16px rgba(0, 0, 0, 0.24) !important;
+  outline: none;
+}
+
+html[data-theme] .project-welcome .project-entry.is-primary {
+  grid-row: span 2;
+  justify-content: space-between;
+  min-height: 236px;
+  padding: 24px 26px 22px !important;
+  border-color: color-mix(in srgb, var(--studio-emerald, var(--green)) 44%, var(--ed-hairline-strong)) !important;
+  background: linear-gradient(
+    155deg,
+    var(--ed-tint-emerald) 0%,
+    var(--studio-card, var(--panel)) 68%
+  ) !important;
+}
+
+html[data-theme] .project-welcome .project-entry.is-primary:hover,
+html[data-theme] .project-welcome .project-entry.is-primary:focus-visible {
+  border-color: var(--studio-emerald, var(--green)) !important;
+  background: linear-gradient(
+    155deg,
+    var(--ed-tint-emerald-strong) 0%,
+    var(--studio-card, var(--panel)) 72%
+  ) !important;
+}
+
+html[data-theme] .project-welcome .project-entry.is-secondary {
+  min-height: 111px;
+  padding: 18px 20px !important;
+}
+
+.project-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.project-welcome .project-entry-icon {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  height: auto;
+  margin-bottom: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--ed-hairline);
+  border-radius: 999px;
+  background: var(--ed-pill-bg);
+  color: var(--muted);
+  font: 600 11px/1.3 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.project-welcome .project-entry.is-primary .project-entry-icon {
+  border-color: color-mix(in srgb, var(--studio-emerald, var(--green)) 36%, transparent);
+  background: color-mix(in srgb, var(--studio-emerald, var(--green)) 12%, transparent);
+  color: var(--studio-emerald, var(--green));
+}
+
+.project-entry-arrow {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  transition: transform 180ms ease, color 180ms ease;
+}
+
+.project-welcome .project-entry:hover .project-entry-arrow,
+.project-welcome .project-entry:focus-visible .project-entry-arrow {
+  color: var(--studio-emerald, var(--green));
+  transform: translateX(3px);
+}
+
+.project-welcome .project-entry strong {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.project-welcome .project-entry.is-primary strong {
+  font-size: 21px;
+  margin-top: 6px;
+}
+
+.project-welcome .project-entry-desc {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.project-welcome .project-entry.is-primary .project-entry-desc {
+  font-size: 13.5px;
+  max-width: 38ch;
+}
+
+.project-entry-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.project-entry-tags span {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--ed-pill-bg);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Open Editorial Recent Projects List */
+.project-welcome .recent-projects {
+  display: block;
+  margin-top: 34px;
+  padding-top: 22px;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.recent-projects-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.recent-projects-head h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.recent-projects-head span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.recent-projects-list {
+  display: grid;
+  gap: 0;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.project-welcome .recent-projects-list button {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.05fr) minmax(0, 2.2fr) 18px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--ed-hairline);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.project-welcome .recent-projects-list button:hover,
+.project-welcome .recent-projects-list button:focus-visible {
+  background: var(--ed-hover);
+  border-color: var(--ed-hairline);
+  outline: none;
+}
+
+.project-welcome .recent-projects-list button strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-welcome .recent-projects-list button span {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+}
+
+.project-welcome .recent-projects-list button em {
+  font-style: normal;
+  font-size: 13px;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 150ms ease, transform 150ms ease, color 150ms ease;
+}
+
+.project-welcome .recent-projects-list button:hover em,
+.project-welcome .recent-projects-list button:focus-visible em {
+  opacity: 1;
+  color: var(--studio-emerald, var(--green));
+  transform: translateX(2px);
+}
+
+/* ==========================================================================
+   P1-B: Director Home (Hero Focus + De-noised 8-Stage Track + Open Sources)
+   ========================================================================== */
+.director-page {
+  padding: 16px 24px 28px !important;
+}
+
+.director-toolbar {
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--ed-hairline);
+}
+
+.director-toolbar .eyebrow {
+  margin-bottom: 4px;
+}
+
+.director-toolbar h1 {
+  font-size: 24px;
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+}
+
+.director-toolbar p.hint {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+
+/* Single Primary Hero Focus (overrides ui-moments !important cleanly) */
+html[data-theme] .director-page .director-next.card {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding: 20px 24px !important;
+  margin-bottom: 18px !important;
+  border: 1px solid color-mix(in srgb, var(--studio-emerald, var(--green)) 30%, var(--ed-hairline-strong)) !important;
+  border-left: 3px solid var(--studio-emerald, var(--green)) !important;
+  background: linear-gradient(
+    95deg,
+    var(--ed-tint-emerald) 0%,
+    var(--studio-card, var(--panel)) 56%
+  ) !important;
+  box-shadow: none !important;
+}
+
+.director-next-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.director-next-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.director-next-meta .eyebrow {
+  margin: 0;
+  padding: 2px 9px;
+  background: color-mix(in srgb, var(--studio-emerald, var(--green)) 12%, transparent);
+  color: var(--studio-emerald, var(--green));
+}
+
+.director-progress-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ed-hairline);
+  background: var(--ed-pill-bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+html[data-theme] .director-page .director-next.card h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+html[data-theme] .director-page .director-next.card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 68ch;
+}
+
+.director-progress-track {
+  margin-top: 12px;
+  max-width: 300px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--ed-hairline-strong);
+  overflow: hidden;
+}
+
+.director-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--studio-emerald, var(--green));
+  transition: width 260ms ease;
+}
+
+.director-next.card > .button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* De-noised 8-Stage Grid (beats ui-moments top-stripe overrides cleanly) */
+.director-page .director-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px !important;
+  margin-bottom: 16px !important;
+}
+
+html[data-theme] .director-page .director-stage.card,
+html[data-theme] .director-page .director-stage.confirmed.card,
+html[data-theme] .director-page .director-stage.ready.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 13px !important;
+  border: 1px solid var(--ed-hairline) !important;
+  border-top: 1px solid var(--ed-hairline) !important;
+  border-radius: 12px;
+  background: var(--studio-card, var(--panel)) !important;
+  box-shadow: none !important;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+html[data-theme] .director-page .director-stage.card:hover {
+  transform: none;
+  border-color: var(--ed-hairline-strong) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .director-page .director-stage.card.is-next {
+  border-color: color-mix(in srgb, var(--studio-emerald, var(--green)) 50%, var(--ed-hairline)) !important;
+  background: var(--ed-tint-emerald) !important;
+}
+
+html[data-theme] .director-page .director-stage.stale.card {
+  border-color: color-mix(in srgb, var(--amber, #9a6518) 48%, var(--ed-hairline)) !important;
+  border-top-color: color-mix(in srgb, var(--amber, #9a6518) 48%, var(--ed-hairline)) !important;
+  background: var(--ed-tint-amber) !important;
+}
+
+html[data-theme] .director-page .director-stage.skipped.card {
+  opacity: 0.72;
+}
+
+.director-stage.card .card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.director-stage-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.director-stage-index {
+  font: 600 11px/1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--muted);
+  opacity: 0.85;
+  flex: 0 0 auto;
+}
+
+.director-stage.card.is-next .director-stage-index {
+  color: var(--studio-emerald, var(--green));
+  opacity: 1;
+}
+
+.director-stage-title strong {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.director-optional {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ed-pill-bg);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  flex: 0 0 auto;
+}
+
+.director-page .director-stage .director-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--ed-pill-bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.director-page .director-stage .director-state::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.78;
+}
+
+.director-page .director-stage .director-state.confirmed {
+  color: var(--studio-emerald, var(--green));
+  background: color-mix(in srgb, var(--studio-emerald, var(--green)) 12%, transparent);
+  border-color: color-mix(in srgb, var(--studio-emerald, var(--green)) 24%, transparent);
+}
+
+.director-page .director-stage .director-state.stale {
+  color: var(--amber, #9a6518);
+  background: color-mix(in srgb, var(--amber, #9a6518) 14%, transparent);
+  border-color: color-mix(in srgb, var(--amber, #9a6518) 28%, transparent);
+}
+
+.director-page .director-stage .director-state.ready {
+  color: var(--ink);
+}
+
+.director-page .director-stage .director-file-name {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  min-height: 36px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.director-page .director-stage .director-file-name.has-file {
+  color: color-mix(in srgb, var(--ink) 80%, var(--muted));
+}
+
+.director-page .director-stage .director-file-name.is-empty {
+  opacity: 0.65;
+}
+
+.director-stage .form-actions {
+  justify-content: flex-start;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--ed-hairline);
+  gap: 6px;
+}
+
+/* Quiet Guide Disclosure */
+.director-page .director-guide.card {
+  padding: 11px 16px !important;
+  margin-bottom: 16px;
+  background: transparent !important;
+  border: 1px solid var(--ed-hairline) !important;
+  box-shadow: none !important;
+}
+
+.director-guide.card summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.director-guide.card[open] summary,
+.director-guide.card summary:hover {
+  color: var(--ink);
+}
+
+/* Open Hairline Episode Sources */
+.director-page .director-sources-card.card {
+  padding: 18px 20px !important;
+  box-shadow: none !important;
+  border-color: var(--ed-hairline) !important;
+}
+
+.director-sources-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.director-sources-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.director-sources-head .hint {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.director-sources-card .director-source-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.director-sources-card .director-source-list > div.director-source-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ed-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  transition: background-color 140ms ease;
+}
+
+.director-sources-card .director-source-list > div.director-source-row:hover {
+  background: var(--ed-hover) !important;
+}
+
+.director-sources-card .director-source-row strong {
+  min-width: 76px;
+  font-size: 13px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.director-sources-card .director-source-row span {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.director-sources-card .director-source-row.has-file span {
+  color: color-mix(in srgb, var(--ink) 80%, var(--muted));
+}
+
+/* ==========================================================================
+   P2-A: Automation Pipeline (Open Hairline Sections + Restrained Step Pills)
+   ========================================================================== */
+.flow-page .flow-layout {
+  gap: 18px;
+}
+
+.flow-page .flow-section.card {
+  padding: 20px 22px;
+  margin-bottom: 14px;
+  border: 1px solid var(--ed-hairline);
+  box-shadow: none;
+}
+
+.flow-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 11px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--ed-hairline);
+}
+
+.flow-section-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.flow-section-head .hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.flow-inline-actions {
+  justify-content: flex-start;
+  margin-top: 2px;
+}
+
+/* Restrained Ink-Precision step toggles (beats ui-moments !important) */
+.flow-page .flow-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+html[data-theme] .flow-page .flow-steps label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px !important;
+  border: 1px solid var(--ed-hairline) !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+html[data-theme] .flow-page .flow-steps label:hover {
+  border-color: var(--ed-hairline-strong) !important;
+  background: var(--ed-hover) !important;
+  color: var(--ink);
+}
+
+html[data-theme] .flow-page .flow-steps label:has(input:checked) {
+  border-color: color-mix(in srgb, var(--studio-emerald, var(--green)) 38%, var(--ed-hairline-strong)) !important;
+  background: var(--ed-tint-emerald) !important;
+  box-shadow: none !important;
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.flow-page .flow-steps input[type="checkbox"] {
+  accent-color: var(--studio-emerald, var(--green));
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+
+.flow-step-num {
+  font-style: normal;
+  font: 600 10.5px/1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--muted);
+  margin-right: 5px;
+}
+
+.flow-page .flow-steps label:has(input:checked) .flow-step-num {
+  color: var(--studio-emerald, var(--green));
+}
+
+.flow-page .flow-image-config {
+  padding: 12px 14px;
+  margin: 0 0 14px;
+  border: 1px solid var(--ed-hairline);
+  border-radius: 10px;
+  background: var(--studio-well, var(--soft));
+}
+
+.flow-page .flow-image-config .flow-grid {
+  margin: 0;
+}
+
+.flow-help {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.flow-help summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.flow-help summary:hover,
+.flow-help[open] summary {
+  color: var(--ink);
+}
+
+.flow-help p.hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+/* Automation Side Rail */
+.flow-page .flow-side.card {
+  padding: 18px 20px;
+  border: 1px solid var(--ed-hairline-strong);
+  box-shadow: none;
+}
+
+.flow-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.flow-side-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.flow-model-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--ed-hairline);
+  background: var(--studio-well, var(--soft));
+  font-size: 12px;
+}
+
+.flow-model-meta span {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.flow-model-meta strong {
+  color: var(--ink);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-side .flow-prompt-summary {
+  margin: 0 0 12px;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--ed-hairline);
+  border-bottom: 1px solid var(--ed-hairline);
+  border-radius: 0;
+  background: transparent;
+}
+
+.flow-side .flow-status {
+  padding: 11px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ed-hairline);
+  border-left: 3px solid var(--studio-emerald, var(--green)) !important;
+  background: var(--studio-well, var(--soft)) !important;
+  font-size: 12.5px;
+}
+
+.flow-side .flow-status p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.flow-primary-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.flow-primary-actions > button {
+  width: 100%;
+  justify-content: center;
+}
+
+.flow-side-links-group {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.flow-side-links-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.flow-side-links {
+  margin: 0 !important;
+  gap: 6px !important;
+}
+
+/* ==========================================================================
+   P2-B: Batch Image Workbench (De-boxed Layout + Slim Step Rail + White Previews)
+   ========================================================================== */
+.asset-batch-workbench.card {
+  padding: 20px 22px;
+  border: 1px solid var(--ed-hairline-strong);
+  box-shadow: none;
+}
+
+.asset-batch-heading {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ed-hairline);
+}
+
+.asset-batch-heading h2 {
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+
+.asset-batch-heading p {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* Compact Editorial Step Rail (replaces 3 heavy cards) */
+.asset-batch-workbench .asset-batch-pipeline-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 !important;
+  margin: 14px 0 10px !important;
+  padding: 0 !important;
+  list-style: none;
+  border: 1px solid var(--ed-hairline);
+  border-radius: 10px;
+  background: var(--studio-well, var(--soft));
+  overflow: hidden;
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 13px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-right: 1px solid var(--ed-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-width: 0;
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li:last-child {
+  border-right: 0 !important;
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li > span {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 11px/1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  border: 1px solid var(--ed-hairline-strong);
+  background: var(--studio-card, var(--panel));
+  color: var(--muted);
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li.is-done > span {
+  border-color: var(--studio-emerald, var(--green));
+  background: var(--studio-emerald, var(--green));
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .asset-batch-workbench .asset-batch-pipeline-steps li.is-done > span {
+  color: #0b0c0e;
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li.is-current {
+  background: var(--ed-tint-emerald) !important;
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li.is-current > span {
+  border-color: var(--studio-emerald, var(--green));
+  background: transparent;
+  color: var(--studio-emerald, var(--green));
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li > div {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li strong {
+  display: inline;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.asset-batch-workbench .asset-batch-pipeline-steps li small {
+  display: inline;
+  margin-top: 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* De-boxed Archive Bar & Action Toolbar */
+.asset-batch-workbench .asset-batch-archive-bar {
+  margin-top: 4px;
+  padding: 8px 0;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ed-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.asset-batch-controls {
+  margin-top: 14px;
+}
+
+.asset-batch-workbench .asset-batch-toolbar {
+  justify-content: flex-start;
+  margin: 12px 0 0;
+  padding: 10px 0 12px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ed-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.asset-batch-workbench .asset-batch-progress-track {
+  height: 7px !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+/* De-boxed Two-Column Batch Workspace */
+.asset-batch-layout {
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 14px;
+  align-items: start;
+}
+
+.asset-batch-list {
+  padding-right: 14px;
+  border-right: 1px solid var(--ed-hairline);
+}
+
+.asset-batch-list .card-title h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0;
+}
+
+.asset-batch-workbench .asset-batch-list-row {
+  padding: 10px 10px 10px 11px;
+  margin: 0;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ed-hairline) !important;
+  border-left: 2px solid transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.asset-batch-workbench .asset-batch-list-row:hover {
+  background: var(--ed-hover) !important;
+}
+
+.asset-batch-workbench .asset-batch-list-row.selected {
+  border-left-color: var(--studio-emerald, var(--green)) !important;
+  background: var(--ed-tint-emerald) !important;
+}
+
+.asset-batch-workbench .asset-batch-status-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 2px 0 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.asset-batch-workbench .asset-batch-filterbar {
+  margin-bottom: 14px;
+  padding: 10px 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--ed-hairline) !important;
+  border-bottom: 1px solid var(--ed-hairline) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.asset-batch-workbench .asset-batch-pill {
+  border-color: var(--ed-hairline);
+  background: transparent;
+  padding: 4px 10px;
+}
+
+.asset-batch-workbench .asset-batch-pill:hover {
+  border-color: var(--ed-hairline-strong);
+  background: var(--ed-hover);
+}
+
+.asset-batch-workbench .asset-batch-pill.active {
+  border-color: color-mix(in srgb, var(--studio-emerald, var(--green)) 44%, var(--ed-hairline-strong));
+  background: var(--ed-tint-emerald);
+  color: var(--ink);
+}
+
+.asset-batch-workbench .asset-batch-select-tools {
+  padding-top: 6px;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+/* Open Hairline Job Rows with Color-Accurate Pure White Thumbnails */
+.asset-batch-layer-head {
+  padding-bottom: 6px;
+  margin-bottom: 0;
+}
+
+.asset-batch-layer-head strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.asset-batch-workbench .asset-batch-jobs {
+  display: grid;
+  gap: 0 !important;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.asset-batch-workbench .asset-batch-job {
+  grid-template-columns: 22px 88px minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 8px;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ed-hairline) !important;
+  border-left: 2px solid transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: background-color 140ms ease;
+}
+
+.asset-batch-workbench .asset-batch-job:hover {
+  background: var(--ed-hover) !important;
+}
+
+.asset-batch-workbench .asset-batch-job.is-checked {
+  border-left-color: var(--studio-emerald, var(--green)) !important;
+  background: var(--ed-tint-emerald) !important;
+}
+
+.asset-batch-workbench .asset-batch-job.uncertain,
+.asset-batch-workbench .asset-batch-job.needs_review,
+.asset-batch-workbench .asset-batch-job.stale_parent {
+  border-left-color: var(--amber, #9a6518) !important;
+}
+
+/* Preserve neutral pure white background on asset thumbnail frames in ALL themes */
+.asset-batch-workbench .asset-batch-job-preview {
+  width: 88px;
+  height: 88px;
+  border: 1px solid var(--ed-hairline-strong);
+  border-radius: 8px;
+  background: #ffffff !important;
+}
+
+/* ==========================================================================
+   P2-C: Rules, Built-in Templates & Generation View (Open Hairline Lists)
+   ========================================================================== */
+.api-input-workflows {
+  gap: 16px;
+}
+
+.api-input-workflows > article.card {
+  padding: 18px 20px;
+  border: 1px solid var(--ed-hairline);
+  background: var(--studio-card, var(--panel));
+  box-shadow: none;
+}
+
+.api-input-workflows > article.card h2 {
+  font-size: 15px;
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+
+.api-input-workflows .api-input-file {
+  margin-top: 10px;
+  padding: 11px 2px 2px;
+  border: 0;
+  border-top: 1px solid var(--ed-hairline);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.builtin-library.card {
+  padding: 18px 20px;
+  border: 1px solid var(--ed-hairline);
+  box-shadow: none;
+}
+
+.builtin-library .builtin-template-grid {
+  display: grid;
+  gap: 0;
+  margin-top: 14px;
+  border-top: 1px solid var(--ed-hairline);
+}
+
+.builtin-library .builtin-template-row {
+  padding: 11px 10px 11px 12px;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ed-hairline) !important;
+  border-left: 2px solid transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: background-color 140ms ease;
+}
+
+.builtin-library .builtin-template-row:hover {
+  background: var(--ed-hover) !important;
+}
+
+html[data-theme] .builtin-library .builtin-template-row.current {
+  border-left-color: var(--studio-emerald, var(--green)) !important;
+  background: var(--ed-tint-emerald) !important;
+}
+
+.builtin-library .builtin-template-row strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.workspace-preferences-entry.card {
+  margin-bottom: 20px;
+  border: 1px solid var(--ed-hairline);
+  box-shadow: none;
+}
+
+.generation-page .grid.two {
+  align-items: start;
+}
+
+.generation-page .grid.two .field {
+  align-content: start;
+}
+
+.generation-page .generation-start.card {
+  border: 1px solid color-mix(in srgb, var(--studio-emerald, var(--green)) 28%, var(--ed-hairline-strong));
+  border-left: 3px solid var(--studio-emerald, var(--green));
+  background: var(--ed-tint-emerald);
+  box-shadow: none;
+}
+
+/* ==========================================================================
+   Responsive & Motion Accessibility
+   ========================================================================== */
+@media (max-width: 1380px) {
+  .director-page .director-stage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .asset-batch-workbench .asset-batch-pipeline-steps {
+    grid-template-columns: 1fr;
+  }
+  .asset-batch-workbench .asset-batch-pipeline-steps li {
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--ed-hairline) !important;
+  }
+  .asset-batch-workbench .asset-batch-pipeline-steps li:last-child {
+    border-bottom: 0 !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .asset-batch-layout {
+    grid-template-columns: 1fr;
+  }
+  .asset-batch-list {
+    padding-right: 0;
+    padding-bottom: 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--ed-hairline);
+  }
+  .director-sources-card .director-source-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 860px) {
+  html[data-theme] .project-welcome .project-entry-grid {
+    grid-template-columns: 1fr;
+  }
+  html[data-theme] .project-welcome .project-entry.is-primary {
+    grid-row: auto;
+    min-height: 170px;
+  }
+  .project-welcome .recent-projects-list button {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    gap: 4px 10px;
+  }
+  .project-welcome .recent-projects-list button span {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 750px) {
+  .director-page .director-stage-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+:root[data-ui-motion="reduced"] :is(
+  .project-welcome .project-entry,
+  .project-entry-arrow,
+  .project-welcome .recent-projects-list button,
+  .project-welcome .recent-projects-list button em,
+  .director-stage.card,
+  .director-progress-track span,
+  .flow-page .flow-steps label,
+  .asset-batch-job,
+  .builtin-library .builtin-template-row
+) {
+  transition-duration: 70ms;
+}
+
+:root[data-ui-motion="off"] :is(
+  .project-welcome .project-entry,
+  .project-entry-arrow,
+  .project-welcome .recent-projects-list button,
+  .project-welcome .recent-projects-list button em,
+  .director-stage.card,
+  .director-progress-track span,
+  .flow-page .flow-steps label,
+  .asset-batch-job,
+  .builtin-library .builtin-template-row
+) {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-welcome .project-entry,
+  .project-entry-arrow,
+  .project-welcome .recent-projects-list button em,
+  .director-progress-track span {
+    transition: none !important;
+  }
+}

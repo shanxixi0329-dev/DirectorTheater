@@ -4,7 +4,7 @@
 .asset-batch-heading p{max-width:780px;margin:0;color:var(--muted)}
 .asset-batch-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .asset-batch-archive-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:12px;color:var(--muted)}
-.asset-batch-archive-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.asset-batch-archive-path{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .asset-batch-archive-path code{color:var(--ink);font-family:var(--mono,ui-monospace,monospace);font-size:11px}
 .asset-batch-controls{display:grid;grid-template-columns:minmax(150px,1fr) minmax(200px,1.3fr) minmax(170px,1.1fr) 92px minmax(150px,1fr);gap:10px;margin-top:14px}
 .asset-batch-controls label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)}

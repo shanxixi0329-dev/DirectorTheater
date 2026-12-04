@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const { createImageProviders, createMagpieProvider, parseProviderResponse, classifyProviderError } = require('../src/image-providers');
 
 const image = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -65,4 +66,22 @@ test('MCP isError 与限流/权限/审核错误精准分类，且动态配置即
   const updated = providers.list().find(p => p.id === 'openai-image-api');
   assert.equal(updated.configured, true);
   assert.equal(updated.models.includes('gpt-image-2.5'), true);
+});
+
+test('图像 HTTP 请求响应 AbortSignal', async () => {
+  const server = http.createServer(() => {});
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const provider = require('../src/image-providers').createOpenAiProvider({
+    baseUrl: `http://127.0.0.1:${address.port}`, apiKey: 'fixture-key'
+  });
+  const controller = new AbortController();
+  try {
+    const request = provider.submit({ requested_model: 'fixture-model', prompt: 'fixture', signal: controller.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await assert.rejects(request, error => error.code === 'ABORT_ERR');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
 });

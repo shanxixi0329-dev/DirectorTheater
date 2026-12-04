@@ -37,9 +37,9 @@ async function context(jobs,opts={}) {
 }
 async function interrupt(ctx,mode,inside) {
   const script="const {createAssetBatchService}=require(process.argv[1]);const project={projectPath:process.argv[2]};"+
-    "const hanging=()=>{process.send('in-driver');return new Promise(()=>{})};setInterval(()=>{},5000);"+
+    "const hanging=()=>{setImmediate(()=>{global.gc();process.send('in-driver')});return new Promise(()=>{})};setInterval(()=>{},5000);"+
     "const driver={submit:hanging,poll:hanging};createAssetBatchService().run(project,process.argv[3],driver,{ids:['A']}).catch(e=>{console.error(e);process.exit(1)});";
-  const child=spawn(process.execPath,['-e',script,require.resolve('../src/asset-batch-service'),ctx.project.projectPath,ctx.id],{stdio:['ignore','ignore','inherit','ipc']});
+  const child=spawn(process.execPath,['--expose-gc','-e',script,require.resolve('../src/asset-batch-service'),ctx.project.projectPath,ctx.id],{stdio:['ignore','ignore','inherit','ipc']});
   const ended=once(child,'exit');
   const timer=setTimeout(()=>child.kill(),15000);
   try {
@@ -158,6 +158,37 @@ test('并行只处理已开始的调用，暂停等到任务号落盘，窗口�
   await assert.rejects(c.app.run(...c.args,provider()),{code:'BATCH_BUSY'});
   const stopped=c.app.stopAll();release();await Promise.all([running,stopped]);
   assert.ok(!c.app.isBusy());const s=await c.app.inspect(...c.args);assert.ok(s.paused);assert.deepEqual(s.cards.map(x=>x.state),['pending','pending','queued']);
+});
+test('暂停立即取消图像驱动并保留提交不确定或已有任务号 pending',async()=>{
+  const submitContext=await context([job('A')]);let submitStarted;
+  const submitReady=new Promise(resolve=>{submitStarted=resolve;});
+  const submitDriver=provider(async request=>{
+    assert.ok(request.signal);submitStarted();
+    return new Promise((resolve,reject)=>{
+      const cancel=()=>reject(Object.assign(Error('aborted'),{code:'ABORT_ERR'}));
+      if(request.signal.aborted)return cancel();
+      request.signal.addEventListener('abort',cancel,{once:true});
+    });
+  });
+  const submitRun=submitContext.app.run(...submitContext.args,submitDriver);
+  await submitReady;await submitContext.app.pause(...submitContext.args);const submitResult=await submitRun;
+  assert.equal(submitResult.paused,true);assert.equal((await submitContext.card('A')).state,'uncertain');
+
+  const pollContext=await context([job('A')]);
+  await pollContext.app.run(...pollContext.args,provider(async()=>({status:'pending',provider_id:'ticket-pause'})));
+  let pollStarted;
+  const pollReady=new Promise(resolve=>{pollStarted=resolve;});
+  const pollDriver=provider(async()=>assert.fail('不应重新提交'),async request=>{
+    assert.ok(request.signal);pollStarted();
+    return new Promise((resolve,reject)=>{
+      const cancel=()=>reject(Object.assign(Error('aborted'),{code:'ABORT_ERR'}));
+      if(request.signal.aborted)return cancel();
+      request.signal.addEventListener('abort',cancel,{once:true});
+    });
+  });
+  const pollRun=pollContext.app.run(...pollContext.args,pollDriver,{resume:true});
+  await pollReady;await pollContext.app.pause(...pollContext.args);const pollResult=await pollRun;
+  assert.equal(pollResult.paused,true);assert.equal((await pollContext.card('A')).state,'pending');
 });
 test('PNG 截断、CRC 错误和尾随内容均拦截',()=>{
   for(const bytes of [image.subarray(0,-3),Buffer.concat([image,Buffer.from([0])]),Buffer.from(image.map((v,i)=>i===37?v^1:v))])

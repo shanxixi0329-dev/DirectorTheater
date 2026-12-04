@@ -41,14 +41,20 @@ async function checked(file, expected) {
 }
 // Only the OS-managed writer lock lives in SQLite. All production state is portable JSON.
 // A process exit releases the lock, including a hard exit during a provider request.
+// Keep lock handles reachable even while a driver is waiting on an unreferenced promise.
+const heldWriterLocks = new Set();
 async function exclusive(directory, name, action) {
   const {DatabaseSync} = require('node:sqlite');
   const db = new DatabaseSync(path.join(directory, name));
   try {
     try { db.exec('BEGIN IMMEDIATE'); }
     catch (error) { if (error.errcode === 5 || error.errcode === 6) throw Object.assign(Error('其他窗口或进程正在操作此目录'), {code:'BATCH_BUSY'}); throw error; }
+    heldWriterLocks.add(db);
     return await action();
-  } finally { db.close(); }
+  } finally {
+    db.close();
+    heldWriterLocks.delete(db);
+  }
 }
 async function createBatch(project, id, raw, options) {
   const dest = batchDir(project, id), queue = normalizeQueue(raw);
