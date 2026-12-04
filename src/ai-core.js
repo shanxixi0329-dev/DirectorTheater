@@ -112,7 +112,8 @@ function fetchGatewayModels(baseUrl = 'http://127.0.0.1:3425/v1', options = {}) 
     const reasoningLevels = Object.fromEntries(list.filter(item => typeof item?.id === 'string').map(item => {
       const declared = item.supported_reasoning_levels ?? item.reasoning_levels;
       const levels = item.reasoning === false ? [] : Array.isArray(declared)
-        ? declared.map(entry => typeof entry === 'string' ? entry : entry?.effort).filter(level => typeof level === 'string')
+        ? [...new Set(declared.map(entry => validEffort(typeof entry === 'string' ? entry : entry?.effort))
+          .filter(level => level && level !== 'auto' && level !== 'provider-default'))]
         : null;
       return [item.id.trim(), levels];
     }));
@@ -156,12 +157,21 @@ function readGatewayJson(endpoint, { apiKey = '', timeoutMs = 2500, signal } = {
 
 function scriptCompletionOptions(config, kind, magpieEffort) {
   if (config.provider !== 'magpie' || kind !== 'script') return {};
+  const selection = validEffort(magpieEffort) || validEffort(config.magpieReasoningEffort) || 'auto';
   let catalog;
   return {
-    // One catalog snapshot per generation. The exact selected route owns the supported levels.
-    magpieCatalog: ({ signal }) => (catalog ||= fetchGatewayModels(config.baseUrl, { apiKey: config.apiKey, signal })),
-    readingReasoningEffort: magpieEffort === 'provider-default' ? 'provider-default' : 'medium',
-    finalReasoningEffort: magpieEffort === 'provider-default' ? 'provider-default' : 'high',
+    async magpieCatalog({ signal }) {
+      const models = await (catalog ||= fetchGatewayModels(config.baseUrl, { apiKey: config.apiKey, signal }));
+      if (signal?.aborted) throw new ApiError('本次任务已取消。');
+      const levels = models.reasoningLevels?.[config.model];
+      if (selection !== 'auto' && (!Array.isArray(levels) || !levels.includes(selection))) {
+        const reason = models.online ? `模型「${config.model}」未声明支持 ${selection}` : '无法读取 Magpie 的思考档位';
+        throw new ApiError(`${reason}。请在接口配置中重新选择思考强度。`);
+      }
+      return models;
+    },
+    readingReasoningEffort: selection === 'auto' ? 'medium' : selection,
+    finalReasoningEffort: selection === 'auto' ? 'high' : selection,
     stopMarker: SCRIPT_COMPLETION_MARKER
   };
 }
@@ -181,6 +191,7 @@ async function reasoningRequest(config, options) {
   if (!Array.isArray(levels)) {
     return { effort: '', thinking: false, reason: catalog.online ? '模型清单未声明可用思考档位' : '未能读取网关模型能力' };
   }
+  if (levels.length === 1) return { effort: levels[0], thinking: false, reason: '' };
   if (!levels.includes(desired)) return { effort: '', thinking: false, reason: `模型清单未声明支持 ${desired}` };
   return { effort: desired, thinking: false, reason: '' };
 }
@@ -243,6 +254,7 @@ function normalizeRunnerConfig(project) {
     baseUrl: repaired.baseUrl,
     model: String(raw.model || preset.models[0] || ''),
     apiKey: String(raw.apiKey || ''),
+    ...(provider === 'magpie' ? { magpieReasoningEffort: validEffort(raw.magpieReasoningEffort) || 'auto' } : {}),
     temperature: clampNumber(raw.temperature, 0, 2, 0.7),
     // 这是单次请求给服务商的窗口大小。总生成量不设上限；被截断会自动续写。
     maxTokens: Number.isFinite(requestedMaxTokens) && requestedMaxTokens >= 256

@@ -100,7 +100,7 @@ test('Unavailable or undeclared model capabilities leave reasoning_effort out of
   const cases = [
     { catalog: null, reason: '未能读取网关模型能力' },
     { catalog: [{ id: model, reasoning: true }, { id: 'codex/test-sol', reasoning_levels: ['high'] }], reason: '模型清单未声明可用思考档位' },
-    { catalog: [{ id: model, reasoning_levels: ['medium'] }], reason: '模型清单未声明支持 high' },
+    { catalog: [{ id: model, reasoning_levels: ['low', 'medium'] }], reason: '模型清单未声明支持 high' },
     { catalog: [{ id: model, reasoning_levels: ['high'] }], override: 'provider-default', reason: '已选择服务商默认档位' }
   ];
   for (const entry of cases) {
@@ -112,6 +112,31 @@ test('Unavailable or undeclared model capabilities leave reasoning_effort out of
     assert.equal(Object.hasOwn(calls[0], 'reasoning_effort'), false);
     assert.equal(events.find(e => e.type === 'thinking-request').reason, entry.reason);
     assert.equal(events.find(e => e.type === 'thinking-result').actualEffort, '');
+  }
+});
+
+test('Automatic mode uses the only advertised effort and manual mode uses the selected effort for both stages', async t => {
+  for (const [mode, reasoningLevels] of [['auto', ['ultra']], ['ultra', ['medium', 'high', 'ultra']]]) {
+    const { config, calls } = await fixture(t, (res, body) => {
+      const tool = { index: 0, id: 'finish', type: 'function', function: { name: 'finish_reading', arguments: '{}' } };
+      chunk(res, 'out', body.tools ? { tool_calls: [tool] } : { content: sample }, body.tools ? 'tool_calls' : 'stop');
+      res.end('data: [DONE]\n\n');
+    }, { catalog: [{ id: model, reasoning_levels: reasoningLevels }] });
+    const runner = core.normalizeRunnerConfig({ aiRunner: { ...config, magpieReasoningEffort: mode } });
+    await core.runToolAgent({ ...core.scriptCompletionOptions(runner, 'script'), config: runner, messages,
+      tools: [{ type: 'function', function: { name: 'finish_reading', parameters: { type: 'object' } } }],
+      executeTool: async () => ({ content: 'done' }), finishToolName: 'finish_reading' });
+    assert.deepEqual(calls.map(body => body.reasoning_effort), ['ultra', 'ultra']);
+  }
+});
+
+test('An explicit Magpie effort fails before generation when the model can no longer verify it', async t => {
+  for (const catalog of [null, [{ id: model, reasoning_levels: ['high'] }]]) {
+    const { config, calls } = await fixture(t, () => assert.fail('No generation request expected'), { catalog });
+    const options = core.scriptCompletionOptions({ ...config, magpieReasoningEffort: 'ultra' }, 'script');
+    await assert.rejects(core.chatCompletion(config, messages, { ...options, reasoningEffort: options.finalReasoningEffort }),
+      /请在接口配置中重新选择思考强度/);
+    assert.equal(calls.length, 0);
   }
 });
 
@@ -134,7 +159,7 @@ test('Single-episode preview and batch use the same script request; validation r
     const content = index === 3 ? '【未闭合的场景。' : sample;
     chunk(res, `script-${index}`, { content: `${content}\n${marker}` });
     res.end('data: [DONE]\n\n');
-  });
+  }, { catalog: [{ id: model, reasoning_levels: ['medium', 'high', 'ultra'] }] });
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dt-effort-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const source = path.join(root, '00 小说原文');
@@ -144,7 +169,7 @@ test('Single-episode preview and batch use the same script request; validation r
   await fs.writeFile(path.join(source, '第1章.txt'), '第一章 故事');
   await fs.writeFile(path.join(source, '第2章.txt'), '第二章 故事');
   const project = { title: '测试', projectPath: root, currentEpisode: 1, episodes: [{ number: 1 }, { number: 2 }],
-    aiRunner: { ...config, smartRead: false }, ruleDocuments: [{ name: '要求', path: rule, category: 'script', enabled: true }],
+    aiRunner: { ...config, smartRead: false, magpieReasoningEffort: 'ultra' }, ruleDocuments: [{ name: '要求', path: rule, category: 'script', enabled: true }],
     validationChecks: { balancedMarkers: true, sceneHeaders: false, dialogueLines: false, tailComplete: false } };
   let published = 0;
   const createService = onEvent => createApiService({ readTextDocument: file => fs.readFile(file, 'utf8'), onEvent,
@@ -155,7 +180,7 @@ test('Single-episode preview and batch use the same script request; validation r
   assert.equal(single.usage, null);
   const events = [];
   const batch = await createService(event => events.push(event)).runBatch(project, { kind: 'script', start: 1, end: 2 });
-  assert.deepEqual(calls.map(body => body.reasoning_effort), ['high', 'high', 'high']);
+  assert.deepEqual(calls.map(body => body.reasoning_effort), ['ultra', 'ultra', 'ultra']);
   assert.ok(calls.every(body => body.messages.at(-1).content.includes(marker)));
   assert.ok(events.some(event => event.type === 'episode-rejected' && event.episodeNumber === 2), JSON.stringify(batch.failure));
   assert.equal(batch.failure?.episodeNumber, 2);

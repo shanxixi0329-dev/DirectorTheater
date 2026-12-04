@@ -3246,6 +3246,11 @@ async function switchProject(project, options = {}) {
       else state.projects.unshift(project);
     }
     if (state.projectSwitchToken !== token) return false;
+    if (!sameProject(previousProject, project)) {
+      state.aiConfigDraft = null;
+      state.aiConfigDrafts = null;
+      state.aiTestResult = null;
+    }
     state.project = project || null;
     state.projectChooserOpen = false;
     state.projectWizard = null;
@@ -3930,6 +3935,7 @@ function render() {
   }
   if (state.view === 'review') reviewUI.restoreNavigation();
   applyMembershipAccess();
+  void aiRefreshMagpieReasoning();
   if (state.membershipModalOpen) renderMembershipModal();
   else if (state.builtinTemplatePreview) renderBuiltinTemplateModal();
   else if (state.apiBatch && !state.apiBatchMinimized) renderApiBatchModal();
@@ -4203,6 +4209,11 @@ async function handleAppChange(event) {
   }
   if (!membershipCanEdit() && event.target.matches('[data-bind],[data-document-format],[data-rule-id],[data-reference-id],[data-reference-format-id],[data-asset-id]')) return;
   if (event.target.id === 'ai-provider') { aiProviderChanged(); return; }
+  if (['ai-model', 'ai-base-url', 'ai-api-key', 'ai-magpie-reasoning-effort'].includes(event.target.id) && document.querySelector('#ai-magpie-reasoning-effort')) {
+    state.aiConfigDraft = aiReadConfigInputs();
+    if (event.target.id !== 'ai-magpie-reasoning-effort') void aiRefreshMagpieReasoning();
+    return;
+  }
   if (event.target.matches('[data-document-format]')) {
     await switchDocumentFormat(event.target.dataset.documentFormat, event.target.value);
     return;

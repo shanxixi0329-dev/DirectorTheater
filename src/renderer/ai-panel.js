@@ -25,6 +25,7 @@ const AI_BATCH_KIND_OUTPUT = { script: '03 剧本', pair: '04 分镜、05 seedan
 
 let aiProviders = AI_PROVIDER_FALLBACK;
 let aiProvidersLoaded = false;
+let aiMagpieCatalogRequest = null;
 let aiValidationChecks = [
   { id: 'balancedMarkers', label: '标记闭合', scope: 'all', severity: 'error', desc: '检查 ** 、【】、``` 是否成对。流式输出被掐断时最典型的特征。' },
   { id: 'tailComplete', label: '结尾完整性', scope: 'all', severity: 'error', desc: '结尾不能停在断句符号上，也不能整段没有句末标点。' },
@@ -73,6 +74,7 @@ function aiRunnerOf(project) {
     baseUrl: String(raw.baseUrl || ''),
     model: String(raw.model || ''),
     apiKey: String(raw.apiKey || ''),
+    magpieReasoningEffort: raw.magpieReasoningEffort || 'auto',
     temperature: Number.isFinite(Number(raw.temperature)) ? Number(raw.temperature) : 0.7,
     maxTokens: Number(raw.maxTokens) || 65536,
     timeoutMs: Number(raw.timeoutMs) || 180000,
@@ -103,6 +105,49 @@ function aiModelLabel(model) {
   if (model === 'deepseek-flash') return 'V4.1 Flash';
   if (model === 'deepseek-v4-pro') return 'V4 Pro';
   return model;
+}
+
+function aiReasoningEffortLabel(effort) {
+  if (effort === 'auto') return '自动（按阶段）';
+  if (effort === 'provider-default') return 'Magpie 默认';
+  return effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+async function aiRefreshMagpieReasoning() {
+  const select = document.querySelector('#ai-magpie-reasoning-effort');
+  if (!select) return;
+  const { baseUrl, apiKey, model } = aiReadConfigInputs();
+  const now = Date.now();
+  if (!aiMagpieCatalogRequest || aiMagpieCatalogRequest.baseUrl !== baseUrl || aiMagpieCatalogRequest.apiKey !== apiKey
+    || aiMagpieCatalogRequest.expires <= now) {
+    const request = { baseUrl, apiKey, expires: Infinity };
+    request.result = window.directorApi.aiMagpieReasoningLevels(baseUrl, apiKey)
+      .catch(() => ({ online: false }))
+      .then(result => {
+        request.expires = Date.now() + (result.online ? 30_000 : 3_000);
+        return result;
+      });
+    aiMagpieCatalogRequest = request;
+  }
+  const request = aiMagpieCatalogRequest;
+  const catalog = await request.result;
+  if (!select.isConnected || aiMagpieCatalogRequest !== request || aiReadConfigInputs().model !== model) return;
+
+  const configured = select.value;
+  const levels = catalog.reasoningLevels?.[model];
+  const available = ['auto', 'provider-default', ...(Array.isArray(levels) ? levels : [])];
+  const options = available.map(effort => new Option(aiReasoningEffortLabel(effort), effort));
+  if (configured && !available.includes(configured)) {
+    const stale = new Option(`${aiReasoningEffortLabel(configured)}（${catalog.online ? '当前模型不可用' : '待连接核对'}）`, configured);
+    if (catalog.online) stale.dataset.unavailable = 'true';
+    options.push(stale);
+  }
+  select.replaceChildren(...options);
+  select.value = configured || 'auto';
+  const hint = document.querySelector('#ai-magpie-reasoning-hint');
+  if (hint) hint.textContent = !catalog.online ? '暂时无法读取 Magpie 档位。请检查网关地址和连接。'
+    : levels?.length ? '手动档位用于剧本的资料核对和成稿。'
+      : '当前模型未声明可选档位。';
 }
 
 function aiChosenDocument(collection, category) {
@@ -229,7 +274,8 @@ function renderAiPanel(embedded = false) {
       <div class="card-title"><h2>接口配置</h2><span class="badge">实际模型会写入成品</span></div>
       <div class="grid two">
         <div class="field"><label>服务商</label><select id="ai-provider">${aiProviders.map((item) => `<option value="${item.id}" ${runner.provider === item.id ? 'selected' : ''}>${escapeHTML(item.label)}</option>`).join('')}</select></div>
-        <div class="field"><label>模型</label>${modelControl}<p class="hint">${runner.provider === 'magpie' ? '剧本生成按网关模型清单请求资料核对 medium、成稿 high。能力未声明时使用服务商默认档位。' : 'DeepSeek 模型请求高强度思考（high），Flash 与 Pro 按接口返回的模型 ID 核对。'}</p></div>
+        <div class="field"><label for="ai-model">模型</label>${modelControl}${runner.provider !== 'magpie' ? '<p class="hint">DeepSeek 模型请求高强度思考（high），Flash 与 Pro 按接口返回的模型 ID 核对。</p>' : ''}</div>
+        ${runner.provider === 'magpie' ? `<div class="field wide"><label for="ai-magpie-reasoning-effort">剧本思考强度</label><select id="ai-magpie-reasoning-effort" aria-describedby="ai-magpie-reasoning-hint">${[...new Set(['auto', 'provider-default', runner.magpieReasoningEffort || 'auto'])].map(effort => `<option value="${escapeHTML(effort)}" ${effort === (runner.magpieReasoningEffort || 'auto') ? 'selected' : ''}>${escapeHTML(aiReasoningEffortLabel(effort))}</option>`).join('')}</select><p class="hint" id="ai-magpie-reasoning-hint" aria-live="polite">正在读取 Magpie 模型档位…</p></div>` : ''}
         <div class="field wide"><label>API 地址</label><input id="ai-base-url" value="${escapeHTML(runner.baseUrl || preset.baseUrl)}" placeholder="${escapeHTML(preset.baseUrl)}" /></div>
         <div class="field wide"><label>API Key${preset.localGateway ? '（本机 Magpie 网关可留空）' : ''}</label><div class="ui-password-wrap"><input id="ai-api-key" type="password" value="${escapeHTML(runner.apiKey)}" placeholder="${preset.localGateway ? '本机网关无需 API Key，留空即可' : 'sk-...'}" autocomplete="off" />${window.DirectorUIMotion?.passwordEyeButtonHtml?.() || ''}</div></div>
         <div class="field wide"><label>每个对话处理几集</label><input id="ai-cap" type="number" min="1" max="50" step="1" value="${runner.conversationCap}" /><p class="hint">填 1：每生成一集都开启新对话；填 2、3、5 等：处理相应集数后再换新对话。可填写 1–50。</p></div>
@@ -260,6 +306,7 @@ function aiReadConfigInputs() {
     baseUrl: document.querySelector('#ai-base-url')?.value?.trim() || preset.baseUrl,
     model: document.querySelector('#ai-model')?.value?.trim() || preset.models[0] || '',
     apiKey: document.querySelector('#ai-api-key')?.value?.trim() || '',
+    magpieReasoningEffort: document.querySelector('#ai-magpie-reasoning-effort')?.value || 'auto',
     temperature: Number(document.querySelector('#ai-temperature')?.value),
     maxTokens: Number(document.querySelector('#ai-max-tokens')?.value),
     timeoutMs: Number(document.querySelector('#ai-timeout')?.value) * 1000,
@@ -284,11 +331,15 @@ function aiProviderChanged() {
 }
 
 async function aiSaveConfig() {
+  if (document.querySelector('#ai-magpie-reasoning-effort')?.selectedOptions[0]?.dataset.unavailable) {
+    return showToast('所选思考强度在当前模型下不可用，请重新选择。');
+  }
   const runner = aiReadConfigInputs();
   const saved = await window.directorApi.aiSaveConfig(state.project, runner);
   state.project.aiRunner = saved;
   state.project.aiProfiles = { ...(state.project.aiProfiles || {}), [saved.provider]: saved };
   state.aiConfigDraft = null;
+  if (state.aiConfigDrafts) delete state.aiConfigDrafts[saved.provider];
   markDirty();
   await saveProject({ preserveViewport: true });
   showToast(`配置已保存：${aiPresetOf(saved.provider).label} · ${aiModelLabel(saved.model)}`);

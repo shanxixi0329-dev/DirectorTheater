@@ -4920,6 +4920,11 @@ function installIpc() {
   });
   registerIpcHandle('ai:checks', () => aiCore.VALIDATION_CHECKS.map(({ id, label, scope, severity, desc }) => ({ id, label, scope, severity, desc })));
   registerIpcHandle('ai:config', (_event, project) => aiCore.normalizeRunnerConfig(project));
+  registerIpcHandle('ai:magpie-reasoning-levels', async (_event, { baseUrl, apiKey } = {}) => {
+    const runner = aiCore.normalizeRunnerConfig({ aiRunner: { provider: 'magpie', baseUrl, apiKey } });
+    const catalog = await aiCore.fetchGatewayModels(runner.baseUrl, { apiKey: runner.apiKey });
+    return { online: catalog.online, reasoningLevels: catalog.reasoningLevels || {} };
+  });
   registerIpcHandle('ai:save-config', (_event, { project, runner }) => aiCore.normalizeRunnerConfig({ aiRunner: { ...(project.aiRunner || {}), ...(runner || {}) } }));
   registerIpcHandle('ai:test', (_event, { project, runner }) => apiService.test(project, runner));
   registerIpcHandle('ai:batch', async (_event, { project, payload }) => {

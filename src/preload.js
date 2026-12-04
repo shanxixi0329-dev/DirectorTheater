@@ -176,6 +176,7 @@ contextBridge.exposeInMainWorld('directorApi', {
   executeChatGptTask: (project, task) => ipcRenderer.invoke('chatgpt:execute', { project, task }),
   aiProviders: () => ipcRenderer.invoke('ai:providers'),
   aiConfig: (project) => ipcRenderer.invoke('ai:config', project),
+  aiMagpieReasoningLevels: (baseUrl, apiKey) => ipcRenderer.invoke('ai:magpie-reasoning-levels', { baseUrl, apiKey }),
   aiChecks: () => ipcRenderer.invoke('ai:checks'),
   aiSaveConfig: (project, runner) => ipcRenderer.invoke('ai:save-config', { project, runner }),
   aiTest: (project, runner) => ipcRenderer.invoke('ai:test', { project, runner }),
