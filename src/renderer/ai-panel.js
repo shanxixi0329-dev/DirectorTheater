@@ -282,7 +282,7 @@ function renderAiPanel(embedded = false) {
       <div class="grid two">
         <div class="field"><label>服务商</label><select id="ai-provider">${aiProviders.map((item) => `<option value="${item.id}" ${runner.provider === item.id ? 'selected' : ''}>${escapeHTML(item.label)}</option>`).join('')}</select></div>
         <div class="field"><label for="ai-model">模型</label>${modelControl}${runner.provider === 'deepseek' ? '<p class="hint">DeepSeek 模型按所选档位启用思考，Flash 与 Pro 按接口返回的模型 ID 核对。</p>' : ''}</div>
-        <div class="field wide"><label for="ai-tier">AI 能力档位</label><select id="ai-tier">${tierOptions.map(([id, label]) => `<option value="${id}" ${(runner.aiTier || 'deep') === id ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}</select><p class="hint">根据任务复杂度自动匹配思考强度、上下文深度、只读检索工具与本地校验自修轮数。</p></div>
+        <div class="field wide"><label for="ai-tier">AI 能力档位</label><select id="ai-tier">${tierOptions.map(([id, label]) => `<option value="${id}" ${(runner.aiTier || 'deep') === id ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}</select><p class="hint">深度档最多 3 轮检索、1 轮修复。Agent 档最多 6 轮检索、2 轮修复。</p></div>
         ${runner.provider === 'magpie' ? `<div class="field wide"><label for="ai-magpie-reasoning-effort">剧本思考强度</label><select id="ai-magpie-reasoning-effort" aria-describedby="ai-magpie-reasoning-hint">${[...new Set(['auto', 'provider-default', runner.magpieReasoningEffort || 'auto'])].map(effort => `<option value="${escapeHTML(effort)}" ${effort === (runner.magpieReasoningEffort || 'auto') ? 'selected' : ''}>${escapeHTML(aiReasoningEffortLabel(effort))}</option>`).join('')}</select><p class="hint" id="ai-magpie-reasoning-hint" aria-live="polite">正在读取 Magpie 模型档位…</p></div>` : ''}
         <div class="field wide"><label>API 地址</label><input id="ai-base-url" value="${escapeHTML(runner.baseUrl || preset.baseUrl)}" placeholder="${escapeHTML(preset.baseUrl)}" /></div>
         <div class="field wide"><label>API Key${preset.localGateway ? '（本机 Magpie 网关可留空）' : ''}</label><div class="ui-password-wrap"><input id="ai-api-key" type="password" value="${escapeHTML(runner.apiKey)}" placeholder="${preset.localGateway ? '本机网关无需 API Key，留空即可' : 'sk-...'}" autocomplete="off" />${window.DirectorUIMotion?.passwordEyeButtonHtml?.() || ''}</div></div>
@@ -293,11 +293,11 @@ function renderAiPanel(embedded = false) {
           <div class="field"><label for="ai-max-tokens">单次最大输出 Token</label><input id="ai-max-tokens" type="number" min="256" max="200000" step="256" value="${runner.maxTokens}" /></div>
           <div class="field"><label for="ai-max-context">上下文字符预算</label><input id="ai-max-context" type="number" min="20000" max="6000000" step="10000" value="${runner.maxContextChars}" /></div>
           <div class="field"><label for="ai-timeout">请求超时（秒）</label><input id="ai-timeout" type="number" min="10" max="900" step="10" value="${Math.round(runner.timeoutMs / 1000)}" /></div>
-          <div class="field"><label for="ai-max-attempts">失败最大重试次数</label><input id="ai-max-attempts" type="number" min="1" max="10" step="1" value="${runner.maxAttempts}" /></div>
+          <div class="field"><label for="ai-max-attempts" title="实际请求次数受能力档位上限约束">每次请求的最大尝试次数</label><input id="ai-max-attempts" type="number" min="1" max="10" step="1" value="${runner.maxAttempts}" /></div>
           <div class="field"><label for="ai-temperature">采样温度（推理模型自动忽略）</label><input id="ai-temperature" type="number" min="0" max="2" step="0.05" value="${runner.temperature}" /></div>
         </div>
       </details>
-      <label class="api-smart-read"><input id="ai-smart-read" type="checkbox" ${runner.smartRead !== false ? 'checked' : ''} /> <strong>逐集智能读取与本地自检</strong>：自动读取本集原文/大纲/资产规范与前后集参考，支持跨集搜索与交稿前本地质检修复。</label>
+      <label class="api-smart-read"><input id="ai-smart-read" type="checkbox" ${runner.smartRead !== false ? 'checked' : ''} /> <strong>逐集读取关联资料</strong>：自动准备本集和相邻集资料，深度与 Agent 档可调用只读工具继续核对。</label>
       ${testResult}
       <div class="form-actions" style="margin-top:14px"><button class="button" data-action="ai-save-config">保存配置</button><button class="button secondary" data-action="ai-test" ${state.aiTesting ? 'disabled' : ''}>${state.aiTesting ? '测试中…' : '测试连接'}</button><button class="button quiet" data-action="ai-refresh-providers">刷新模型列表</button></div>
     </article>
@@ -308,8 +308,40 @@ function renderAiPanel(embedded = false) {
         <section><h3>分镜＋提示词</h3><p class="hint">逐集分两步：先用分镜要求生成并保存分镜，再用提示词要求和本轮分镜生成提示词。</p>${aiRenderRequirementRow('分镜要求文件', 'storyboard')}${aiRenderRequirementRow('提示词要求文件', 'shared')}</section>
       </div>
     </article>
+    <details class="card" data-ai-usage>
+      <summary>项目 AI 用量</summary>
+      <div data-ai-usage-body role="status" aria-live="polite"></div>
+      <button type="button" class="button quiet small" data-action="ai-refresh-usage">刷新用量</button>
+    </details>
   </div>`;
 }
+
+async function aiRefreshUsage(container) {
+  const body = container?.querySelector('[data-ai-usage-body]');
+  const projectPath = state.project?.projectPath;
+  if (!body || !projectPath) return;
+  body.textContent = '正在读取项目用量…';
+  try {
+    const summary = await window.directorApi.aiUsage(projectPath);
+    if (!body.isConnected || state.project?.projectPath !== projectPath) return;
+    if (!summary.count) { body.textContent = '这个项目还没有 AI 调用记录。'; return; }
+    const count = value => value == null ? '未回传' : value.toLocaleString('zh-CN');
+    const coverage = (total, known) => `${count(total)}${known > 0 && known < summary.count ? `（${known}/${summary.count} 条有回传）` : ''}`;
+    body.innerHTML = `<p class="hint">最近 ${summary.count} 条 · 总 Token ${coverage(summary.totalTokens, summary.totalReported)} · 思考 Token ${coverage(summary.reasoningTokens, summary.reasoningReported)}</p>
+      <ul>${summary.recent.slice(0, 8).map(row => {
+        const label = aiModelLabel(row.servedModel || row.requestedModel || '');
+        const episode = row.episode != null ? ` · 第${aiEpisodeLabel(row.episode)}集` : '';
+        const kind = { script: '剧本', shotlist: '分镜', storyboard: '视频提示词', assistant: '助手' }[row.task] || row.task;
+        const outcome = row.ok === false ? ' · 调用失败' : row.repaired ? ' · 修复稿' : '';
+        const effort = row.actualEffort ? `实际 ${row.actualEffort}` : row.requestedEffort ? `请求 ${row.requestedEffort}` : '';
+        return `<li><strong>${escapeHTML(kind + episode + outcome)}</strong> · ${escapeHTML(label)}${effort ? ` · ${escapeHTML(effort)}` : ''} · Token ${count(row.totalTokens)} · 思考 ${count(row.reasoningTokens)}</li>`;
+      }).join('')}</ul>`;
+  } catch (error) { body.textContent = error.message || '读取项目用量失败。'; }
+}
+
+document.addEventListener('toggle', event => {
+  if (event.target.matches?.('details[data-ai-usage][open]')) void aiRefreshUsage(event.target);
+}, true);
 function aiReadConfigInputs() {
   const provider = document.querySelector('#ai-provider')?.value || 'deepseek';
   const preset = aiPresetOf(provider);
@@ -890,10 +922,10 @@ function aiHandleBatchEvent(event) {
       break;
     }
     case 'agent-turn':
-      aiLog(`   资料核对第 ${event.turn} 轮`);
+      aiLog(`   资料核对 ${event.turn}/${event.maxReadingTurns} 轮`);
       break;
     case 'agent-reading-done':
-      aiLog(`   资料核对完成${event.forced ? '（检测到重复读取，自动收敛）' : ''}，停止调用读取工具`);
+      aiLog('   资料核对结束，使用本轮已读取的资料');
       break;
     case 'smart-read-fallback':
       aiLog(`   ⚠ 当前接口不支持智能读取工具${event.contextPrepared ? '；本集与关联资料已准备，继续引用这些资料生成' : '，继续使用已准备的输入资料生成'}：${event.reason || '工具调用不可用'}`);
@@ -1205,6 +1237,7 @@ async function aiClearOutline() {
 /** 返回 true 表示这个动作已被 AI 面板处理 */
 async function handleAiAction(action, button) {
   switch (action) {
+    case 'ai-refresh-usage': await aiRefreshUsage(button.closest('[data-ai-usage]')); return true;
     case 'ai-save-config': await aiSaveConfig(); return true;
     case 'ai-test': await aiTestConnection(); return true;
     case 'ai-refresh-providers': await aiRefreshProviders(); return true;

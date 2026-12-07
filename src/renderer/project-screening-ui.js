@@ -19,7 +19,7 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
   const recentProjects = () => projects().filter(item => item.projectPath && !item.unavailable);
 
   function startProblem() {
-    if (!data?.installed) return data ? '本机缺少内嵌初审引擎。' : '正在读取配置…';
+    if (!data?.installed) return data ? '关联组件后可开始初审。' : '正在读取配置…';
     if (!canEdit()) return '当前仅可查看已有初审记录。';
     if (data.activeId) return '已有初审在运行，可切到对应记录查看或停止。';
     if (!draft.source) return '请先选择待审来稿。';
@@ -41,6 +41,13 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
 
   function newForm() {
     if (!data) return '<p class="hint" role="status">正在读取初审配置…</p>';
+    const component = data.component;
+    if (!data.installed) return `<section class="screening-block">
+      <h3>安装初审组件</h3>
+      <p class="hint">${component?.missingDirectory ? '原组件文件夹已移走或无法读取。' : '公开安装包提供初审记录入口。新建初审需要额外的 Windows 组件。'}</p>
+      <div class="screening-actions"><button class="button" data-action="screening-link-component" ${busy ? 'disabled' : ''}>选择组件文件夹…</button></div>
+      <details><summary>如何准备组件</summary><p class="hint">从已有配套安装目录或组件提供方取得初审组件。解压后选择直接包含 <code>screening-engine.exe</code> 的文件夹。</p></details>
+    </section>`;
     return `<div class="screening-form">
       <section class="screening-block" aria-labelledby="screening-intake-title">
         <h3 id="screening-intake-title">待审来稿</h3>
@@ -70,6 +77,13 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
         </div></div>
         <div class="field"><label for="screening-key">API Key</label><div class="ui-password-wrap"><input id="screening-key" type="password" value="${escape(draft.apiKey)}" autocomplete="off" placeholder="${data?.options?.hasSavedApiKey ? '已保存本机加密 Key（留空沿用）' : '本机 Magpie 网关可留空'}" ${!writable() ? 'disabled' : ''}>${window.DirectorUIMotion?.passwordEyeButtonHtml?.() || ''}</div></div>
       </section>
+      <details class="screening-block"><summary>初审组件 · ${component?.source === 'linked' ? '已关联' : '随本机安装'}</summary>
+        <p class="hint">${escape(component?.directory || '')}</p>
+        <div class="screening-actions">
+          <button class="button quiet small" data-action="screening-link-component" ${busy || data.activeId ? 'disabled' : ''}>更换组件文件夹…</button>
+          ${component?.source === 'linked' ? `<button class="button quiet small" data-action="screening-unlink-component" ${busy || data.activeId ? 'disabled' : ''}>取消关联</button>` : ''}
+        </div>
+      </details>
     </div>`;
   }
 
@@ -383,7 +397,9 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
     error = notice = '';
     paint();
     try { await fn(); }
-    catch (failure) { error = failure.message; }
+    catch (failure) {
+      error = String(failure?.message || failure).replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+    }
     finally {
       busy = '';
       paint();
@@ -422,6 +438,13 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
     if (key === 'close-report') return closeReport();
     if (key === 'folder') return runAction(key, () => api.projectScreeningFolder(selected, scope));
     if (key === 'cancel') return runAction(key, async () => { await api.projectScreeningCancel(selected); await refresh(); });
+    if (key === 'link-component' || key === 'unlink-component') return runAction(key, async () => {
+      const result = await api.projectScreeningLinkComponent(key === 'unlink-component');
+      if (!result) return;
+      rulesLoaded = false;
+      notice = key === 'unlink-component' ? '已取消本机组件关联。' : '已关联初审组件。';
+      await refresh();
+    });
     if (!canEdit()) return;
     if (key === 'remove-sheet') { draft.sheet = null; paint(); return; }
     if (key === 'sync-ai') {
@@ -439,7 +462,7 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
     }
     return runAction(key, async () => {
       if (['file', 'directory', 'sheet'].includes(key)) {
-        const choice = await api.projectScreeningChoose(key, activeProject());
+        const choice = await api.projectScreeningChoose(key, activeProject()?.id);
         if (choice) draft[key === 'sheet' ? 'sheet' : 'source'] = choice;
       } else if (key === 'models') {
         modelNames = await api.projectScreeningModels({ baseUrl: draft.baseUrl, apiKey: draft.apiKey });

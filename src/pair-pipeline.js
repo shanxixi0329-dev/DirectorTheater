@@ -105,10 +105,9 @@ async function runPairPipeline({ project, episodes, config, signal, fresh, range
         let result;
         let verdict;
         let content = '';
-        // Native length continuation is handled by the API client. This single
-        // correction is only for an actual invalid document, never a second
-        // creative pass after a successful output.
-        for (let attempt = 0; attempt < 2; attempt += 1) {
+        // Native continuation is handled by the API client. Only a validation
+        // failure consumes an additional repair pass.
+        for (let attempt = 0; attempt <= (options?.maxRepairPasses ?? 1); attempt += 1) {
           cancelled();
           emit({ type: 'stage-stream-reset', kind: 'pair', stage, episodeNumber, attempt });
           const requestMessages = attempt === 0 ? messages : [

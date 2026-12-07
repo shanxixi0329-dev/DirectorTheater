@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, powerSaveBlocker, clipboard, screen, Menu, safeStorage, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, powerSaveBlocker, powerMonitor, clipboard, screen, Menu, safeStorage, protocol } = require('electron');
 const { writeFileAtomically } = require('./atomic-fs');
 const { mergeProject } = require('./workspace-sync');
 const { createLocalSecrets } = require('./local-secrets');
@@ -177,13 +177,10 @@ function serializeStorePersist() {
 }
 const projectWrites = require('./project-write-queue').createProjectWriteQueue({
   key: normalizedPath,
-  write: project => writeProject(project, { ensureFolders: false, updateTimestamp: false }),
+  write: commitProjectDraft,
   onStatus: event => {
-    if (event.status === 'saved' && store.pendingProjectWrites?.[normalizedPath(event.projectPath)] === event.updatedAt) {
-      delete store.pendingProjectWrites[normalizedPath(event.projectPath)];
-      void serializeStorePersist().catch(error => runtimeSupport.record('project-index-save-error', { message: error.message }));
-    }
     broadcastWorkspace('projects:write-status', event);
+    if (event.status === 'saved') broadcastWorkspace('workspace:changed', { type: 'project', projectPath: event.projectPath });
   }
 });
 const { createProjectSessionCache, recentProject, relocateProjectReferences } = require('./project-session-cache');
@@ -219,6 +216,19 @@ accountService = createAccountService({
   getMachineCode: () => membershipService.machineCode(),
   getPublicKeys: () => membershipService.publicKeys()
 });
+let accountRefreshTimer;
+async function syncAccountLease(options, exceptSender) {
+  const status = await accountService.refreshLease(options);
+  if (!status) return null;
+  membershipService.invalidateCache();
+  broadcastWorkspace('account:lease-updated', { status, membership: await membershipService.status() }, exceptSender);
+  return status;
+}
+function scheduleAccountRefresh(minIntervalMs) {
+  void syncAccountLease({ automatic: true, minIntervalMs }).catch(error => {
+    runtimeSupport.record('account-lease-sync-error', { message: error.message });
+  });
+}
 const smokeMode = process.argv.includes('--smoke');
 const uploadSmokeMode = process.argv.includes('--upload-smoke') || process.env.AI_DIRECTOR_UPLOAD_SMOKE === '1';
 if (smokeMode || uploadSmokeMode || runtimeSupport.compatGpu) app.disableHardwareAcceleration();
@@ -1017,7 +1027,7 @@ async function persistStore() {
         copy[kind] = rest;
       }
     }
-    return copy;
+    return localSecrets.stripProjectSecrets(copy);
   });
   await projectStore.save({ ...store, projects: slimProjects });
 }
@@ -1026,7 +1036,59 @@ function sha256Text(text) {
   return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
 }
 
-async function writeProject(project, { ensureFolders = true, updateTimestamp = true } = {}) {
+function metadataWriteError(message) {
+  return Object.assign(new Error(message), { code: 'PROJECT_METADATA_CONFLICT' });
+}
+
+function parseProjectMetadata(raw, projectPath) {
+  const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  if (!data || Array.isArray(data) || typeof data !== 'object' || !(typeof data.id === 'string' || typeof data.title === 'string')) {
+    throw new Error('项目资料格式不完整');
+  }
+  relocateProjectReferences(data, data.projectPath, projectPath);
+  data.projectPath = projectPath;
+  data.folders = makeFolderMap(projectPath);
+  return stripEpisodeDocumentText(data);
+}
+
+async function readProjectMetadata(file, projectPath) {
+  let raw;
+  try { raw = await fs.readFile(file, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  try {
+    const project = localSecrets.stripProjectSecrets(parseProjectMetadata(raw, projectPath));
+    return { hash: sha256Text(raw), project };
+  } catch {
+    throw metadataWriteError('共享项目资料无法解析。请检查项目文件夹中的 project.json。');
+  }
+}
+
+async function withProjectMetadataLock(file, write) {
+  const lockPath = file + '.lock';
+  const deadline = Date.now() + 2500;
+  let lock;
+  while (!lock) {
+    try { lock = await fs.open(lockPath, 'wx'); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (Date.now() >= deadline) {
+        throw new Error('共享项目正在保存。请稍后重试；若其他设备已退出且锁仍在，请核对 .ai-director/project.json.lock。');
+      }
+      await new Promise(resolve => setTimeout(resolve, 80));
+    }
+  }
+  try { return await write(); }
+  finally {
+    await lock.close().catch(() => {});
+    await fs.unlink(lockPath).catch(() => {});
+  }
+}
+
+async function writeProject(project, { ensureFolders = true, updateTimestamp = true,
+  base = projectDiskSnapshots.get(normalizedPath(project.projectPath)), createOnly = false, saveSecrets = true } = {}) {
   if (updateTimestamp) project.updatedAt = now();
   stripEpisodeDocumentText(project);
   ensureSeasonPlan(project);
@@ -1043,38 +1105,63 @@ async function writeProject(project, { ensureFolders = true, updateTimestamp = t
       await ensureDirectory(path.join(project.folders.assets, 'images', folder));
     }
   }
-  await localSecrets.saveProjectSecrets(project);
-  let projectToPersist = localSecrets.stripProjectSecrets(project);
+  const proposal = localSecrets.stripProjectSecrets(project);
   const projectJsonPath = path.join(project.folders.state, 'project.json');
-  const key = normalizedPath(project.projectPath);
-  const known = projectDiskSnapshots.get(key);
-  if (known) {
-    try {
-      const diskRaw = await fs.readFile(projectJsonPath, 'utf8');
-      const diskHash = sha256Text(diskRaw);
-      if (diskHash !== known.hash) {
-        const diskProject = stripEpisodeDocumentText(JSON.parse(diskRaw.replace(/^\uFEFF/, '')));
-        relocateProjectReferences(diskProject, diskProject.projectPath, project.projectPath);
-        try {
-          projectToPersist = localSecrets.stripProjectSecrets(mergeProject(known.project, projectToPersist, diskProject));
-          runtimeSupport.record('project-json-external-merge', { projectPath: project.projectPath });
-        } catch (mergeErr) {
-          runtimeSupport.record('project-json-external-conflict', { projectPath: project.projectPath, message: mergeErr?.message || String(mergeErr) });
-          broadcastWorkspace('projects:notice', {
-            projectPath: project.projectPath,
-            level: 'warning',
-            message: '检测到共享目录 project.json 被其他设备更新，已自动合并最新记录（如有冲突请核对项目设置）。'
-          });
-        }
-      }
-    } catch (readErr) {
-      if (readErr?.code !== 'ENOENT') runtimeSupport.record('project-json-precheck-warn', { message: readErr?.message || String(readErr) });
+  const legacyPath = path.join(project.projectPath, 'project.json');
+  await ensureDirectory(project.folders.state);
+  const readCurrent = async () => {
+    const current = await readProjectMetadata(projectJsonPath, project.projectPath);
+    if (current || (base && !base.legacy)) return current;
+    const legacy = await readProjectMetadata(legacyPath, project.projectPath);
+    return legacy && { ...legacy, legacy: true };
+  };
+  const snapshot = await withProjectMetadataLock(projectJsonPath, async () => {
+    const disk = await readCurrent();
+    let canonical = proposal;
+    if (disk && (createOnly || !base || (disk.project.id && disk.project.id !== project.id))) {
+      throw metadataWriteError('项目文件夹已有另一份资料。请先打开共享版本并核对本机草稿。');
     }
-  }
-  const serialized = JSON.stringify(projectToPersist, null, 2);
-  await writeFileAtomically(projectJsonPath, serialized, 'utf8');
-  projectDiskSnapshots.set(key, { hash: sha256Text(serialized), project: structuredClone(projectToPersist) });
+    if (base && !disk) throw metadataWriteError('共享项目资料已被移走或删除。请先核对项目文件夹。');
+    if (disk && (disk.hash !== base.hash || Boolean(disk.legacy) !== Boolean(base.legacy))) {
+      canonical = mergeProject(base.project, proposal, disk.project);
+    }
+    if (saveSecrets) await localSecrets.saveProjectSecrets(project);
+    const serialized = JSON.stringify(canonical, null, 2);
+    await writeFileAtomically(projectJsonPath, serialized, { beforeReplace: async () => {
+      const latest = await readCurrent();
+      if (latest?.hash !== disk?.hash || latest?.legacy !== disk?.legacy) {
+        throw metadataWriteError('共享项目在保存期间又发生变动。请核对后重试同步。');
+      }
+    } });
+    return { hash: sha256Text(serialized), project: structuredClone(canonical) };
+  });
+  projectDiskSnapshots.set(normalizedPath(project.projectPath), snapshot);
   projectSessions.invalidate(project.projectPath);
+  // Restore credentials from this computer after merging the shared metadata.
+  const committed = await localSecrets.hydrateProjectSecrets(structuredClone(snapshot.project));
+  return { committed, proposal };
+}
+
+async function commitProjectDraft(project, writeId) {
+  const key = normalizedPath(project.projectPath);
+  const pending = store.pendingProjectWrites?.[key];
+  if (!pending || pending.id !== writeId) return;
+  const { committed, proposal } = await writeProject(project, {
+    ensureFolders: false, updateTimestamp: false, base: pending.base, saveSecrets: false
+  });
+  const latest = store.pendingProjectWrites?.[key];
+  if (latest === pending) {
+    const index = store.projects.findIndex(item => normalizedPath(item.projectPath) === key);
+    if (index >= 0) store.projects[index] = committed;
+    delete store.pendingProjectWrites[key];
+  } else if (latest) {
+    // The draft queued during I/O includes this proposal. Reconcile its net
+    // changes against the actual disk result when it gets its turn to write.
+    latest.base = { hash: null, project: proposal };
+  }
+  // The draft was already committed to the local index, so a delayed index
+  // update can safely be retried after a restart.
+  await serializeStorePersist().catch(error => runtimeSupport.record('project-index-save-error', { message: error.message }));
 }
 
 async function hydrateProject(project) {
@@ -1088,25 +1175,14 @@ async function hydrateProject(project) {
     let raw;
     try {
       raw = await fs.readFile(candidate, 'utf8');
-      const diskProject = stripEpisodeDocumentText(JSON.parse(raw.replace(/^\uFEFF/, '')));
-      relocateProjectReferences(diskProject, diskProject.projectPath, selectedProjectPath);
-      projectDiskSnapshots.set(normalizedPath(selectedProjectPath), { hash: sha256Text(raw), project: structuredClone(diskProject) });
+      const diskProject = parseProjectMetadata(raw, selectedProjectPath);
+      projectDiskSnapshots.set(normalizedPath(selectedProjectPath), {
+        hash: sha256Text(raw), project: localSecrets.stripProjectSecrets(structuredClone(diskProject)), legacy: candidate === candidates[1]
+      });
       // A copied .ai-director folder may still contain the previous computer's
       // drive path. The folder that was selected in the app is always the
       // source of truth, especially for shared drives.
-      const pendingLocal = store.pendingProjectWrites?.[normalizedPath(selectedProjectPath)]
-        && Date.parse(project.updatedAt) > Date.parse(diskProject.updatedAt || 0);
-      if (pendingLocal) {
-        runtimeSupport.record('project-metadata-pending-local', {
-          projectPath: selectedProjectPath, localUpdatedAt: project.updatedAt, diskUpdatedAt: diskProject.updatedAt || ''
-        });
-        broadcastWorkspace('projects:notice', {
-          projectPath: selectedProjectPath,
-          level: 'info',
-          message: '检测到上次未同步到项目文件夹的本地记录，已保留较新的本地记录并准备重新同步。'
-        });
-      }
-      const hydrated = { ...project, ...diskProject, ...(pendingLocal ? project : {}),
+      const hydrated = { ...project, ...diskProject,
         id: diskProject.id || project.id || uid(), projectPath: selectedProjectPath };
       hydrated.folders = makeFolderMap(selectedProjectPath);
       hydrated.source = { name: '', content: '', files: [], updatedAt: null, ...(hydrated.source || {}) };
@@ -1705,9 +1781,24 @@ async function adoptProjectFolder(projectPath, { scan = true } = {}) {
 }
 
 async function openProjectFolder(projectPath) {
-  const registered = store.projects.find(project => normalizedPath(project.projectPath) === normalizedPath(projectPath));
-  const project = registered && projectWrites.hasWork(projectPath) ? registered : await projectSessions.load(projectPath);
-  if (store.pendingProjectWrites?.[normalizedPath(project.projectPath)] && !projectWrites.hasWork(project.projectPath)) projectWrites.enqueue(project);
+  const key = normalizedPath(projectPath);
+  const registered = store.projects.find(project => normalizedPath(project.projectPath) === key);
+  const pending = store.pendingProjectWrites?.[key];
+  let project = registered && pending
+    ? await localSecrets.hydrateProjectSecrets(structuredClone(registered)) : await projectSessions.load(projectPath);
+  if (registered && pending && store.projects.includes(registered) && !projectWrites.hasWork(projectPath)) {
+    // Older versions kept the draft but did not record which disk version
+    // it was based on. Never use the newly read shared file as that base.
+    const entry = typeof pending === 'string' ? { id: crypto.randomUUID(), base: null } : pending;
+    store.pendingProjectWrites[key] = entry;
+    projectWrites.enqueue(project, entry.id);
+    broadcastWorkspace('projects:notice', {
+      projectPath, level: 'info', message: '已恢复本机待同步的项目草稿。'
+    });
+  }
+  if (registered && pending) {
+    return store.projects.includes(registered) ? project : store.projects.find(item => normalizedPath(item.projectPath) === key);
+  }
   // Reuse the saved index on the first episode click too. Hints are verified
   // against file metadata before being trusted; directory listings stay live.
   for (const kind of ['outline', 'script', 'storyboard', 'seedance']) {
@@ -1728,7 +1819,7 @@ async function openProjectFolder(projectPath) {
       cancelId: canCreate ? 1 : 0,
       noLink: true
     });
-    if (canCreate && dialogResult.response === 0) await writeProject(project);
+    if (canCreate && dialogResult.response === 0) project = (await writeProject(project)).committed;
   }
   const existingIndex = store.projects.findIndex((item) => normalizedPath(item.projectPath) === normalizedPath(project.projectPath));
   if (existingIndex >= 0) store.projects[existingIndex] = project;
@@ -1757,21 +1848,17 @@ async function listProjects() {
       return { storedProject, resolved, ok: false };
     }
   }));
-  for (const outcome of checks) {
-    if (outcome.status !== 'fulfilled') continue;
-    const { storedProject, resolved, ok } = outcome.value;
-    const key = normalizedPath(resolved);
-    if (!ok) {
-      projectsByPath.set(key, { ...storedProject, unavailable: true });
-      continue;
-    }
-    const scanned = { ...storedProject, projectPath: resolved };
-    delete scanned.unavailable;
+  const availability = new Map(checks.filter(outcome => outcome.status === 'fulfilled')
+    .map(({ value }) => [normalizedPath(value.resolved), value.ok]));
+  // Directory checks can overlap a write. Build the recent-project display
+  // from the current index so a slow stat can't restore an older draft.
+  for (const storedProject of store.projects) {
+    const key = normalizedPath(storedProject.projectPath);
+    const scanned = { ...storedProject, unavailable: availability.get(key) === false };
     const previous = projectsByPath.get(key);
     if (!previous || new Date(scanned.updatedAt).getTime() >= new Date(previous.updatedAt).getTime()) projectsByPath.set(key, scanned);
   }
-  store.projects = [...projectsByPath.values()];
-  return [...store.projects].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).map(recentProject);
+  return [...projectsByPath.values()].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).map(recentProject);
 }
 
 async function forgetProjects(ids) {
@@ -1780,6 +1867,9 @@ async function forgetProjects(ids) {
   const selected = new Set(ids);
   const removed = store.projects.filter(project => selected.has(project.id));
   if (removed.some(project => projectSessions.isLoading(project.projectPath))) throw new Error('项目正在打开，请等待切换完成后再移除记录。');
+  if (removed.some(project => store.pendingProjectWrites?.[normalizedPath(project.projectPath)])) {
+    throw new Error('这里有尚未同步的项目草稿。请先在项目中处理保存状态。');
+  }
   store.projects = store.projects.filter(project => !selected.has(project.id));
   try { await persistStore(); }
   catch (error) {
@@ -3912,6 +4002,7 @@ async function chooseWorkflowTemplate(project, key) {
 
 function installIpc() {
   registerIpcHandle('workspace:snapshot', (_event, projectPath) => {
+    if (store.pendingProjectWrites?.[normalizedPath(projectPath)]) return null;
     const project = store.projects.find(p => normalizedPath(p.projectPath) === normalizedPath(projectPath));
     return project ? structuredClone(project) : null;
   });
@@ -3995,6 +4086,14 @@ function installIpc() {
   registerIpcHandle('quality:cancel', () => qualityService.cancel());
   const screeningProjectPath = value => value ? registeredScreeningProject(value).projectPath : undefined;
   registerIpcHandle('project-screening:load', (_event, projectPath) => projectScreening.load(screeningProjectPath(projectPath)));
+  registerIpcHandle('project-screening:link-component', async (_event, remove) => {
+    if (remove === true) return projectScreening.linkComponent('');
+    const result = await dialog.showOpenDialog(activeWorkspaceWindow(), {
+      title: '选择已解压的 Windows 初审组件文件夹', properties: ['openDirectory']
+    });
+    if (result.canceled) return null;
+    return projectScreening.linkComponent(result.filePaths[0]);
+  });
   registerIpcHandle('project-screening:choose', async (_event, { kind, projectId }) => {
     const sourceFilter = { name: 'TXT、Markdown 与 Word', extensions: ['txt', 'md', 'markdown', 'docx'] };
     const choices = {
@@ -4081,7 +4180,11 @@ function installIpc() {
   registerIpcHandle('account:open-portal', (_event, input) => accountService.openPortal({ page: input?.page || 'account', openExternal: url => shell.openExternal(url) }));
   registerIpcHandle('account:purchase-guide', () => accountService.getPurchaseGuide());
   registerIpcHandle('account:open-purchase', () => accountService.openPurchaseLink({ openExternal: url => shell.openExternal(url) }));
-  registerIpcHandle('account:refresh-lease', async () => { const s = await accountService.refreshLease(); membershipService.invalidateCache(); return s; });
+  registerIpcHandle('account:refresh-lease', async event => (await syncAccountLease({}, event.sender.id)) || accountService.status());
+  registerIpcHandle('account:sync-lease', (_event, reason) => {
+    scheduleAccountRefresh(reason === 'online' ? 3000 : 5000);
+    return true;
+  });
   registerIpcHandle('account:redeem', async (_event, code) => { const r = await accountService.redeemCode(code); membershipService.invalidateCache(); return r; });
   registerIpcHandle('account:devices', () => accountService.listDevices());
   registerIpcHandle('account:unbind-device', async (_event, deviceId) => { const r = await accountService.unbindDevice(deviceId); membershipService.invalidateCache(); return r; });
@@ -4175,8 +4278,8 @@ function installIpc() {
       let suffix = 2;
       while (fsSync.existsSync(projectPath)) projectPath = `${base} (${suffix++})`;
     }
-    const project = createProject({ ...input, title, projectPath });
-    await writeProject(project);
+    let project = createProject({ ...input, title, projectPath });
+    project = (await writeProject(project, { createOnly: true })).committed;
     for (const [kind, filePath] of seedFiles) {
       const destination = await uniqueFileDestination(documentFolderForKind(project, kind), path.basename(filePath));
       await fs.copyFile(filePath, destination);
@@ -4185,7 +4288,7 @@ function installIpc() {
     }
     if (seedFiles.length) {
       await scanProjectFolder(project);
-      await writeProject(project);
+      project = (await writeProject(project)).committed;
     }
     store.projects.push(project);
     await persistStore();
@@ -4222,9 +4325,12 @@ function installIpc() {
     return openProjectFolder(projectPath);
   });
   registerIpcHandle('projects:rescan', async (_event, project) => {
+    const key = normalizedPath(project.projectPath);
+    const before = store.pendingProjectWrites?.[key] && store.projects.find(item => normalizedPath(item.projectPath) === key);
     await projectWrites.flush(project.projectPath);
-    const scanned = await scanProjectFolder(project);
-    await writeProject(scanned);
+    const after = before && store.projects.find(item => normalizedPath(item.projectPath) === key);
+    const next = before && after ? mergeProject(before, project, after) : project;
+    const scanned = (await writeProject(await scanProjectFolder(next))).committed;
     const index = store.projects.findIndex((item) => item.id === scanned.id || normalizedPath(item.projectPath) === normalizedPath(scanned.projectPath));
     if (index >= 0) store.projects[index] = scanned;
     else store.projects.push(scanned);
@@ -4235,12 +4341,17 @@ function installIpc() {
     const index = store.projects.findIndex((item) => item.id === project.id);
     if (index === -1) throw new Error('找不到需要保存的项目');
     const next = stripEpisodeDocumentText({ ...project, updatedAt: now() });
-    const previous = store.projects[index];
     const writeKey = normalizedPath(next.projectPath);
+    const staged = store.pendingProjectWrites?.[writeKey] && store.projects[index];
+    await localSecrets.saveProjectSecrets(next);
+    const previous = store.projects[index];
     const previousPending = store.pendingProjectWrites?.[writeKey];
+    const base = previousPending ? (previousPending.base || null)
+      : staged ? { hash: null, project: localSecrets.stripProjectSecrets(staged) } : projectDiskSnapshots.get(writeKey) || null;
+    const pending = { id: crypto.randomUUID(), base };
     store.projects[index] = next;
-    store.pendingProjectWrites = { ...(store.pendingProjectWrites || {}), [writeKey]: next.updatedAt };
-    try { await persistStore(); }
+    store.pendingProjectWrites = { ...(store.pendingProjectWrites || {}), [writeKey]: pending };
+    try { await serializeStorePersist(); }
     catch (error) {
       store.projects[index] = previous;
       if (previousPending) store.pendingProjectWrites[writeKey] = previousPending;
@@ -4248,8 +4359,53 @@ function installIpc() {
       throw error;
     }
     projectSessions.invalidate(next.projectPath);
-    projectWrites.enqueue(next);
-    if (!options.deferRemote) await projectWrites.flush(next.projectPath);
+    projectWrites.enqueue(next, pending.id);
+    if (options.deferRemote) return next;
+    try { await projectWrites.flush(next.projectPath); }
+    catch (error) { error.localDraftSaved = true; throw error; }
+    return store.projects[index];
+  });
+  async function exportMetadataDraft(project) {
+    const registered = registeredScreeningProject(project?.projectPath);
+    if (project.id !== registered.id) throw new Error('请先打开项目，再导出本机草稿。');
+    const result = await dialog.showSaveDialog(activeWorkspaceWindow(), {
+      title: '导出本机项目草稿', defaultPath: sanitizeName(project.title) + '-本机草稿.json',
+      filters: [{ name: 'JSON 项目资料', extensions: ['json'] }]
+    });
+    if (result.canceled || !result.filePath) return false;
+    const name = path.basename(result.filePath).toLowerCase();
+    if (name === 'project.json' || name === 'director-theater-store.json') throw new Error('请给草稿使用独立的文件名。');
+    const draft = localSecrets.stripProjectSecrets(stripEpisodeDocumentText(project));
+    await writeFileAtomically(result.filePath, JSON.stringify(draft, null, 2), 'utf8');
+    return true;
+  }
+  registerIpcHandle('projects:export-draft', (_event, draft) => exportMetadataDraft(draft));
+  registerIpcHandle('projects:reload-shared', async (_event, draft) => {
+    const key = normalizedPath(draft.projectPath);
+    const index = store.projects.findIndex(item => normalizedPath(item.projectPath) === key);
+    const pending = store.pendingProjectWrites?.[key];
+    if (index < 0 || (pending && !projectWrites.failedWith(draft.projectPath, 'PROJECT_METADATA_CONFLICT'))) {
+      throw new Error('项目资料仍在同步，请稍后读取共享版。');
+    }
+    if (!await exportMetadataDraft(draft)) return null;
+    const previous = store.projects[index];
+    const disk = await readProjectMetadata(path.join(previous.projectPath, '.ai-director', 'project.json'), previous.projectPath);
+    if (!disk || (disk.project.id && disk.project.id !== previous.id)) {
+      throw new Error('无法读取同一个共享项目。已导出的本机草稿可供核对。');
+    }
+    const identity = { id: previous.id, projectPath: previous.projectPath, title: previous.title };
+    const next = { ...createProject(identity), ...(await hydrateProject(identity)) };
+    if (projectDiskSnapshots.get(key)?.hash !== disk.hash) throw new Error('共享资料刚刚变动，请重新读取。');
+    store.projects[index] = next;
+    if (pending) delete store.pendingProjectWrites[key];
+    try { await serializeStorePersist(); }
+    catch (error) {
+      store.projects[index] = previous;
+      if (pending) store.pendingProjectWrites[key] = pending;
+      throw error;
+    }
+    projectSessions.invalidate(previous.projectPath);
+    projectWrites.resolveFailure(next);
     return next;
   });
   registerIpcHandle('projects:flush-writes', async (_event, projectPath) => {
@@ -4539,7 +4695,7 @@ function installIpc() {
   });
   registerIpcHandle('ai:checks', () => aiCore.VALIDATION_CHECKS.map(({ id, label, scope, severity, desc }) => ({ id, label, scope, severity, desc })));
   registerIpcHandle('ai:tiers', () => Object.values(aiCore.AI_TIERS));
-  registerIpcHandle('ai:usage', (_event, project) => require('./ai-agent-engine').readAiUsageSummary(project));
+  registerIpcHandle('ai:usage', (_event, projectPath) => require('./ai-agent-engine').readAiUsageSummary(registeredScreeningProject(projectPath)));
   registerIpcHandle('ai:config', (_event, project) => aiCore.normalizeRunnerConfig(project));
   registerIpcHandle('ai:magpie-reasoning-levels', async (_event, { baseUrl, apiKey } = {}) => {
     const runner = aiCore.normalizeRunnerConfig({ aiRunner: { provider: 'magpie', baseUrl, apiKey } });
@@ -4642,7 +4798,10 @@ process.on('unhandledRejection', reason => {
 async function createMainWindow() {
   if (!workspaceWindows) workspaceWindows = require('./workspace-windows').createWorkspaceWindows({
     BrowserWindow, screen, dialog, shell, smokeMode,
-    beforeClose: async () => { await projectWrites.flush(); await persistStore(); },
+    beforeClose: async () => {
+      await projectWrites.flush().catch(() => {});
+      await serializeStorePersist();
+    },
     isBusy: () => Boolean(projectScreening.isBusy() || assetBatches.isBusy() || codexQueue.isBusy() || activeAiWork || apiService.isBusy() || automationService.isBusy() || qualityService.isBusy() || directorService.isBusy() || assistantService.isBusy()),
     isWindowBusy: win => Boolean(assetBatches.isWindowBusy(win.webContents.id) || codexQueue.isWindowBusy(win.webContents.id) || windowTaskCounts.get(win.webContents.id)),
     cancelWork: () => { codexQueue.cancel(); apiService.cancel(); automationService.cancel(); qualityService.cancel(); directorService.cancel(); assistantService.cancel(); return Promise.all([assetBatches.stopAll(), projectScreening.cancel(undefined, true)]); },
@@ -4655,6 +4814,8 @@ async function createMainWindow() {
 }
 
 app.on('will-quit', () => {
+  clearInterval(accountRefreshTimer);
+  accountService.dispose();
   projectSessions.clear();
   episodeFileIndex.clear(); episodeDocumentCache.clear(); backgroundDocumentChecks.close();
   automationService.cancel(); qualityService.cancel(); directorService.cancel(); assistantService.cancel(); codexQueue.cancel();
@@ -4690,6 +4851,11 @@ app.whenReady().then(async () => {
   protocol.handle(reportScheme, projectScreening.loadReportPreview);
   installApplicationMenu();
   await createMainWindow();
+  scheduleAccountRefresh();
+  app.on('browser-window-focus', () => scheduleAccountRefresh());
+  powerMonitor.on('resume', () => scheduleAccountRefresh(3000));
+  accountRefreshTimer = setInterval(() => scheduleAccountRefresh(), 5 * 60 * 1000);
+  accountRefreshTimer.unref();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
 }).catch((error) => {
   console.error(`Application startup failed: ${error?.stack || error?.message || String(error)}`);

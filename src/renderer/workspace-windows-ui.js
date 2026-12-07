@@ -98,8 +98,10 @@ window.createWorkspaceUI = function ({ state, api, render, toast, reviewUI, appl
     if (!project || state.dirty || state.savingDocuments.size || isComposing() || window.directorCloseState?.().running) return;
     const latest = await api.workspaceSnapshot(project.projectPath);
     if (!latest || state.project !== project || state.changeRevision !== revision || state.dirty || state.savingDocuments.size || isComposing()) return;
-    const own = {}; for (const field of ['currentEpisode', 'targetDuration', 'activeFiles', 'source', 'outline', 'script', 'shotlist', 'storyboard']) own[field] = project[field];
-    Object.assign(project, latest, own); syncEpisode(); await api.workspaceAccept(project);
+    const own = {}; for (const field of ['currentEpisode', 'activeFiles', 'source', 'outline', 'script', 'shotlist', 'storyboard']) own[field] = project[field];
+    const episode = latest.episodes?.find(item => Number(item.number) === Number(own.currentEpisode));
+    own.targetDuration = Number(episode?.targetSeconds) || project.targetDuration;
+    Object.assign(project, latest, own); await api.workspaceAccept(project);
     const typingInControl = Boolean(document.activeElement?.matches?.('input,textarea,select'));
     if (!typingInControl && state.project === project && !['review', 'review-notes', 'generate', 'shot-studio'].includes(state.view) && !state.view.startsWith('html-')) render();
   }

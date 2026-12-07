@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('directorApi', {
     return () => ipcRenderer.removeListener('automation:event',listener);
   },
   projectScreeningLoad: projectPath => ipcRenderer.invoke('project-screening:load', projectPath),
+  projectScreeningLinkComponent: remove => ipcRenderer.invoke('project-screening:link-component', remove),
   projectScreeningChoose: (kind, projectId) => ipcRenderer.invoke('project-screening:choose', { kind, projectId }),
   projectScreeningStart: input => ipcRenderer.invoke('project-screening:start', input),
   projectScreeningCancel: id => ipcRenderer.invoke('project-screening:cancel', id),
@@ -115,6 +116,8 @@ contextBridge.exposeInMainWorld('directorApi', {
   accountUnbindDevice: (deviceId) => ipcRenderer.invoke('account:unbind-device', deviceId),
   accountLogout: () => ipcRenderer.invoke('account:logout'),
   onAccountUpdated: handler => subscribe('account:updated', handler),
+  onAccountLeaseUpdated: handler => subscribe('account:lease-updated', handler),
+  accountSyncLease: reason => ipcRenderer.invoke('account:sync-lease', reason),
   builtinTemplates: () => ipcRenderer.invoke('templates:list'),
   selectBuiltinTemplate: (id) => ipcRenderer.invoke('templates:select', id),
   builtinTemplateContent: (id) => ipcRenderer.invoke('templates:read', id),
@@ -138,6 +141,8 @@ contextBridge.exposeInMainWorld('directorApi', {
   rescanProject: (project) => ipcRenderer.invoke('projects:rescan', project),
   saveProject: (project, options = {}) => ipcRenderer.invoke('projects:save', project, options),
   flushProjectWrites: projectPath => ipcRenderer.invoke('projects:flush-writes', projectPath),
+  exportProjectDraft: project => ipcRenderer.invoke('projects:export-draft', project),
+  reloadSharedProject: project => ipcRenderer.invoke('projects:reload-shared', project),
   onProjectWriteStatus: handler => {
     const listener = (_event, status) => handler(status);
     ipcRenderer.on('projects:write-status', listener);
@@ -216,7 +221,7 @@ contextBridge.exposeInMainWorld('directorApi', {
   executeChatGptTask: (project, task) => ipcRenderer.invoke('chatgpt:execute', { project, task }),
   aiProviders: () => ipcRenderer.invoke('ai:providers'),
   aiTiers: () => ipcRenderer.invoke('ai:tiers'),
-  aiUsage: (project) => ipcRenderer.invoke('ai:usage', project),
+  aiUsage: projectPath => ipcRenderer.invoke('ai:usage', projectPath),
   aiConfig: (project) => ipcRenderer.invoke('ai:config', project),
   aiMagpieReasoningLevels: (baseUrl, apiKey) => ipcRenderer.invoke('ai:magpie-reasoning-levels', { baseUrl, apiKey }),
   aiChecks: () => ipcRenderer.invoke('ai:checks'),

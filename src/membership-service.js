@@ -206,7 +206,8 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow, getAc
     const lastSeenAtMs = Date.parse(state.lastSeenAt || '');
     const clockValid = !Number.isFinite(lastSeenAtMs) || nowMs >= lastSeenAtMs;
     const cacheValid = !changed && cachedStatus && clockValid && (nowMs - cachedStatusAt) < 5000
-      && (!cachedStatus.expiresAt || nowMs < Date.parse(cachedStatus.expiresAt));
+      && (!cachedStatus.expiresAt || nowMs < Date.parse(cachedStatus.expiresAt))
+      && (!cachedStatus.leaseExpiresAt || nowMs < Date.parse(cachedStatus.leaseExpiresAt));
     if (cacheValid) {
       if (!Number.isFinite(lastSeenAtMs) || nowMs > lastSeenAtMs) {
         state.lastSeenAt = new Date(nowMs).toISOString();

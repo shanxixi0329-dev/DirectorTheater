@@ -109,13 +109,51 @@ function rulesOf(value) {
 function createProjectScreening({ runtimeDirectory, userData, readDocument, writeAtomic, openPath,
   encodeSecret = null, decodeSecret = null,
   onChanged = () => {}, spawnWorker = spawn, fetchModels = (url, opts) => nodeFetchJson(url, opts) }) {
-  const executable = path.join(runtimeDirectory, 'screening-engine.exe');
+  const engineName = 'screening-engine.exe';
   const localRoot = () => path.join(userData(), 'project-screening');
   const localRuns = () => path.join(localRoot(), '批次');
+  const componentFile = () => path.join(localRoot(), 'component.json');
   const picked = new Map();
   const archives = new Map();
   const previews = new Map();
   let active = null;
+
+  async function component() {
+    const saved = await json(componentFile());
+    if (typeof saved?.directory === 'string' && path.isAbsolute(saved.directory)) {
+      if ((await stat(path.join(saved.directory, engineName)).catch(() => null))?.isFile()) {
+        return { installed: true, source: 'linked', directory: saved.directory };
+      }
+    }
+    if ((await stat(path.join(runtimeDirectory, engineName)).catch(() => null))?.isFile()) {
+      return { installed: true, source: 'bundled', directory: runtimeDirectory, missingDirectory: saved?.directory || '' };
+    }
+    return { installed: false, source: 'missing', directory: '', missingDirectory: saved?.directory || '' };
+  }
+
+  async function linkComponent(directory) {
+    if (active) throw new Error('请等本轮初审结束后再更换组件。');
+    if (!directory) {
+      await fs.rm(componentFile(), { force: true });
+    } else {
+      const resolved = await fs.realpath(directory);
+      const executable = path.join(resolved, engineName);
+      if (!(await stat(executable))?.isFile()) throw new Error('请选择直接包含 screening-engine.exe 的初审组件文件夹。');
+      const file = await fs.open(executable, 'r');
+      try {
+        const header = Buffer.alloc(64);
+        const { bytesRead } = await file.read(header);
+        const signature = Buffer.alloc(4);
+        if (bytesRead !== header.length || header.toString('ascii', 0, 2) !== 'MZ'
+            || (await file.read(signature, 0, 4, header.readUInt32LE(60))).bytesRead !== 4
+            || signature.readUInt32LE() !== 0x4550) throw new Error('该文件无法识别为 Windows 初审组件。');
+      } finally { await file.close(); }
+      if (active) throw new Error('请等本轮初审结束后再更换组件。');
+      await writeAtomic(componentFile(), JSON.stringify({ directory: resolved }, null, 2), 'utf8');
+    }
+    onChanged();
+    return component();
+  }
 
   async function projectRuns(projectPath, create = false) {
     const root = await fs.realpath(projectPath);
@@ -148,7 +186,7 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
     return { id, name: path.basename(resolved), count: sources.length };
   }
 
-  async function options() {
+  async function options(directory) {
     const saved = await json(path.join(localRoot(), 'options.json'));
     if (saved?.baseUrl && typeof saved.model === 'string') {
       try {
@@ -157,7 +195,7 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
         return { ...cleaned, hasSavedApiKey: Boolean(savedKey) };
       } catch { /* Read the bundled defaults below. */ }
     }
-    const legacy = await json(path.join(runtimeDirectory, 'app_settings.json'));
+    const legacy = directory ? await json(path.join(directory, 'app_settings.json')) : null;
     const preset = String(legacy?.endpoint || '');
     const baseUrl = preset.includes('赞奇') ? 'https://www.zqknow.cn/v1'
       : preset.includes('豆包') || preset.includes('火山') ? 'https://ark.cn-beijing.volces.com/api/v3'
@@ -177,8 +215,11 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
     return requestKey(optionsForRun, '');
   }
 
-  async function getRules() {
-    return rulesOf(await json(path.join(localRoot(), 'redlines.json')) ?? await json(path.join(runtimeDirectory, 'redlines.json')));
+  async function getRules(directory) {
+    const local = await json(path.join(localRoot(), 'redlines.json'));
+    if (local) return rulesOf(local);
+    const engineFolder = directory || (await component()).directory;
+    return rulesOf(engineFolder ? await json(path.join(engineFolder, 'redlines.json')) : []);
   }
 
   async function saveRules(value) {
@@ -238,8 +279,9 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
       try { return await describe(await findRun(id, projectPath)); }
       catch { return null; }
     }));
-    return { installed: Boolean((await stat(executable))?.isFile()), runs: runs.filter(Boolean),
-      activeId: active?.ready ? active.id : '', options: await options() };
+    const engine = await component();
+    return { installed: engine.installed, component: engine, runs: runs.filter(Boolean),
+      activeId: active?.ready ? active.id : '', options: await options(engine.directory) };
   }
 
   async function progressTail(directory) {
@@ -302,8 +344,8 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
 
   async function runWorker(job, manifest, apiKey) {
     const logPath = path.join(job.directory, 'progress.log');
-    job.child = spawnWorker(executable, ['--director-theater-worker', manifest], {
-      cwd: runtimeDirectory, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+    job.child = spawnWorker(path.join(job.engineFolder, engineName), ['--director-theater-worker', manifest], {
+      cwd: job.engineFolder, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
       env: { ...process.env, DIRECTOR_SCREENING_API_KEY: apiKey, DIRECTOR_SCREENING_PARENT_PID: String(process.pid) }
     });
     if (job.child.stderr) {
@@ -327,7 +369,7 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
         await fs.copyFile(sheet.sources[0], path.join(job.directory, '红果数据.xlsx'), constants.COPYFILE_EXCL);
       }
       if (!job.cancelled) {
-        const rules = await getRules();
+        const rules = await getRules(job.engineFolder);
         await writeAtomic(path.join(job.directory, 'redlines.json'), JSON.stringify(rules, null, 2), 'utf8');
         const persistedOptions = { ...optionsForRun };
         if (apiKey && apiKey !== 'director-theater-local' && typeof encodeSecret === 'function') {
@@ -363,16 +405,18 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
     const optionsForRun = cleanOptions(input);
     const apiKey = await resolveApiKey(optionsForRun, input.apiKey);
     if (!optionsForRun.model) throw new Error('请先填写模型名。');
+    const engine = await component();
+    if (!engine.installed) throw new Error('请先关联 Windows 初审组件。');
+    if (active) throw new Error('已有初审在运行。');
     const now = new Date();
     const id = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-') + '-' + randomBytes(6).toString('hex');
     const directory = path.join(localRuns(), id);
     const manifest = path.join(directory, 'run.json');
     const inputs = nameInputs(source.sources);
     const inputNames = inputs.map(item => item.name);
-    const job = { id, directory, cancelled: false, ready: false };
+    const job = { id, directory, engineFolder: engine.directory, cancelled: false, ready: false };
     active = job;
     try {
-      if (!(await stat(executable))?.isFile()) throw new Error('本机缺少内嵌初审引擎。');
       await fs.mkdir(path.join(directory, '输入'), { recursive: true });
       await fs.mkdir(path.join(directory, '报告'));
       const record = { version: 2, id, name: inputNames.length === 1 ? inputNames[0] : source.name,
@@ -513,7 +557,7 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
     return { path: file, name };
   }
 
-  return { select, load, details, start, cancel, models, getRules, saveRules, report, loadReportPreview, openFolder, archive, seed,
+  return { select, load, linkComponent, details, start, cancel, models, getRules, saveRules, report, loadReportPreview, openFolder, archive, seed,
     isBusy: () => Boolean(active) };
 }
 

@@ -1,3 +1,4 @@
+(function exposeWorkspaceSync(root) {
 'use strict';
 
 // Apply only changes made by this window. Stable identities let two windows
@@ -21,17 +22,20 @@ function mergeProject(base, local, latest, trail = '') {
     const result = {};
     for (const key of new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(latest)])) {
       // Selection and derived display fields belong to the saving window.
-      if (!trail && ['currentEpisode', 'targetDuration', 'updatedAt', 'activeFiles', 'outline', 'script', 'shotlist', 'storyboard'].includes(key)) {
+      if (!trail && ['currentEpisode', 'targetDuration', 'activeFiles', 'outline', 'script', 'shotlist', 'storyboard'].includes(key)) {
         result[key] = clone(local[key]);
       } else if (key === 'updatedAt') result[key] = clone(local[key]);
       else {
         const value = mergeProject(base[key], local[key], latest[key], trail ? trail + '.' + key : key);
-        if (value !== undefined) result[key] = value;
+        if (value !== undefined) Object.defineProperty(result, key, { value, enumerable: true, writable: true, configurable: true });
       }
     }
     return result;
   }
-  throw new Error('其他窗口已修改同一项项目资料（' + (trail || '项目') + '）。本窗修改已保留，请先刷新核对后再保存。');
+  const fieldNames = { title: '项目名称', genre: '题材', status: '制作状态', 'memory.project': '项目记忆',
+    'memory.characters': '角色与素材记忆', 'memory.continuity': '剧情连续性记忆' };
+  const label = Object.hasOwn(fieldNames, trail) ? fieldNames[trail] : (trail || '项目');
+  throw Object.assign(new Error('其他窗口或设备也改了同一项项目资料（' + label + '）。请核对两边的修改。'), { code: 'PROJECT_METADATA_CONFLICT' });
 }
 
 function createSerialQueue() {
@@ -44,4 +48,6 @@ function createSerialQueue() {
     finally { if (pending.get(key) === next) pending.delete(key); }
   };
 }
-module.exports = { mergeProject, createSerialQueue };
+if (typeof module === 'object' && module.exports) module.exports = { mergeProject, createSerialQueue };
+else root.DirectorProjectSync = { mergeProject };
+})(typeof window === 'object' ? window : globalThis);

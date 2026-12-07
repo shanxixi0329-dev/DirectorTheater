@@ -154,9 +154,9 @@ test('SSE end marker freezes text, times out without usage, and remains cancella
     onDelta() {}, onEvent(event) { if (event.type === 'completion-marker') abort.abort(); } }), /已取消/);
 });
 
-test('Single-episode preview and batch use the same script request; validation runs even without usage', async t => {
+test('Preview and batch preserve manual effort; batch repairs invalid drafts within the tier limit', async t => {
   const { config, calls } = await fixture(t, (res, _body, index) => {
-    const content = index === 3 ? '【未闭合的场景。' : sample;
+    const content = [3, 5].includes(index) ? '【未闭合的场景。' : sample;
     chunk(res, `script-${index}`, { content: `${content}\n${marker}` });
     res.end('data: [DONE]\n\n');
   }, { catalog: [{ id: model, reasoning_levels: ['medium', 'high', 'ultra'] }] });
@@ -180,11 +180,17 @@ test('Single-episode preview and batch use the same script request; validation r
   assert.equal(single.usage, null);
   const events = [];
   const batch = await createService(event => events.push(event)).runBatch(project, { kind: 'script', start: 1, end: 2 });
-  assert.deepEqual(calls.map(body => body.reasoning_effort), ['ultra', 'ultra', 'ultra']);
+  assert.deepEqual(calls.map(body => body.reasoning_effort), ['ultra', 'ultra', 'ultra', 'ultra']);
   assert.ok(calls.every(body => body.messages.at(-1).content.includes(marker)));
-  assert.ok(events.some(event => event.type === 'episode-rejected' && event.episodeNumber === 2), JSON.stringify(batch.failure));
-  assert.equal(batch.failure?.episodeNumber, 2);
-  assert.equal(published, 1);
+  assert.ok(events.some(event => event.type === 'repair-done' && event.episodeNumber === 2), JSON.stringify(batch.failure));
+  assert.deepEqual(batch.completed, [1, 2]);
+  assert.equal(published, 2);
+  const fastProject = { ...project, aiRunner: { ...project.aiRunner, aiTier: 'fast' } };
+  const fast = await createService(() => {}).runBatch(fastProject, { kind: 'script', start: 2, end: 2, fresh: true });
+  assert.equal(fast.failure?.episodeNumber, 2);
+  assert.equal(fast.failure?.structural, true);
+  assert.equal(calls.length, 5);
+  assert.equal(published, 2);
 });
 
 test('Renderer shows missing metrics, explicit zero, actual effort, and ordinary text separately', async () => {

@@ -216,6 +216,32 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
     return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('zh-CN', { hour12: false });
   }
 
+  function leaseDescription(status) {
+    const lease = status.lease;
+    if (lease?.valid) {
+      const planEnd = lease.planExpiresAt ? `会员到期 ${formatDate(lease.planExpiresAt)}` : '永久会员';
+      const sync = status.leaseSync?.message ? ` · ${status.leaseSync.message}` : '';
+      return `${lease.planLabel || lease.plan} · ${planEnd} · 本机离线授权至 ${formatDate(lease.leaseExpiresAt)}${sync}`;
+    }
+    return lease?.reason || status.leaseSync?.message || (status.leaseSync?.state === 'synced'
+      ? '当前为免费档。开通会员后，离线授权会自动同步到这台电脑。'
+      : '这台电脑暂无离线授权。已在官网兑换的会员会在联网后同步。');
+  }
+
+  function applyLeaseUpdate(status) {
+    const wasAuthenticated = ui.status?.authenticated;
+    ui.status = status;
+    if (status.authenticated) {
+      const summary = boundModalRoot?.querySelector('#account-lease-summary');
+      if (summary) summary.textContent = leaseDescription(status);
+    } else if (status.leaseSync?.state === 'signed-out') {
+      ui.error = status.leaseSync.message;
+      ui.devices = [];
+      ui.devicesLoaded = false;
+    }
+    return wasAuthenticated !== status.authenticated;
+  }
+
   function renderAdvancedServerDrawer(st, disabled) {
     const serverVal = escape(ui.draft.serverBaseUrl || st.serverBaseUrl || '');
     const sourceBadge = st.configured
@@ -431,11 +457,7 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
       </div>`;
     }
 
-    const lease = st.lease;
     const initial = String(st.displayName || st.accountLabel || 'D').trim().slice(0, 1).toUpperCase();
-    const leaseSummary = lease?.valid
-      ? `DT2 在线租约有效（${escape(lease.planLabel || lease.plan)}）· 离线宽限剩余 ${lease.leaseRemainingDays} 天${lease.planExpiresAt ? ` · 会员到期 ${formatDate(lease.planExpiresAt)}` : ' · 永久会员'}`
-      : '当前账号为免费档位，输入兑换码即可立即开通会员并签发 14 天离线宽限租约。';
 
     const deviceRows = ui.devices.length
       ? ui.devices.map(dev => `<div class="account-device-row">
@@ -456,7 +478,7 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
             <div>
               <strong>${escape(st.displayName || st.accountLabel || st.accountId)}</strong>
               <small>${escape(st.accountLabel || '')}</small>
-              <small>${leaseSummary}</small>
+              <small id="account-lease-summary" aria-live="polite">${escape(leaseDescription(st))}</small>
             </div>
           </div>
           <div class="account-lease-actions">
@@ -753,9 +775,10 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
         await onUpdated(false);
         ui.status = await api.accountRefreshLease();
         await refresh({ loadDevices: true });
-        ui.notice = '在线租约已刷新。';
+        ui.notice = ui.status.leaseSync?.state === 'synced' ? '会员状态已同步。' : '';
+        ui.error = ui.status.leaseSync?.message || '';
         await onUpdated(true);
-        showToast(ui.notice);
+        if (ui.notice || ui.error) showToast(ui.notice || ui.error);
         return true;
       }
       if (action === 'account-refresh-devices') {
@@ -799,5 +822,5 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
     }
   }
 
-  return { refresh, render, handleAction, state: ui };
+  return { refresh, render, handleAction, bindLiveHandlers, applyLeaseUpdate, state: ui };
 };

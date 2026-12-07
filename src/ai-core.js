@@ -215,8 +215,7 @@ function completionOptionsForTask(config, kind = 'script', magpieEffort, { stric
 }
 
 function scriptCompletionOptions(config, kind, magpieEffort) {
-  if (config.provider !== 'magpie' || kind !== 'script') return {};
-  return completionOptionsForTask(config, 'script', magpieEffort, { strictEffort: true });
+  return completionOptionsForTask(config, kind, magpieEffort, { strictEffort: config.provider === 'magpie' && kind === 'script' });
 }
 
 async function reasoningRequest(config, options) {
@@ -719,6 +718,12 @@ function appendGeneratedChunk(previous, next) {
  * 每次请求遇到临时错误会持续重试；遇到服务商的单次长度上限会自动续写。
  * 整个任务没有程序侧的轮数或总 token 上限，用户仍可随时取消。
  */
+function requestContextLength(messages) {
+  return messages.reduce((length, { content, reasoning_content, ...metadata }) => length
+    + (typeof content === 'string' ? content.length : JSON.stringify(content ?? '').length)
+    + String(reasoning_content || '').length + JSON.stringify(metadata).length, 0);
+}
+
 async function chatCompletion(config, messages, options = {}) {
   const problems = configProblems(config);
   if (problems.length) throw new ApiError(problems.join(' '));
@@ -738,6 +743,9 @@ async function chatCompletion(config, messages, options = {}) {
   let activeResponseFormat = options.responseFormat || null;
 
   while (true) {
+    if (options.maxContextChars && requestContextLength(history) > options.maxContextChars) {
+      throw new ApiError(`本轮输入超过 ${options.maxContextChars.toLocaleString('zh-CN')} 字符的上下文预算，请缩小任务范围或提高档位。`);
+    }
     let result = null;
     let retryAttempt = 0;
     while (!result) {
@@ -751,10 +759,13 @@ async function chatCompletion(config, messages, options = {}) {
         if (options.signal?.aborted) throw new ApiError('本次任务已取消。');
         result.actualEffort ||= report?.effort || '';
         result.report = report;
+        const inputTokens = result.usage?.prompt_tokens ?? result.usage?.input_tokens;
+        const outputTokens = result.usage?.completion_tokens ?? result.usage?.output_tokens;
         options.onEvent?.({ type: 'thinking-result', requestId: result.requestId, requestStage: options.requestStage,
           responseId: result.responseId, responseModel: result.responseModel, gatewayModel: result.gatewayModel,
           actualEffort: result.actualEffort, actualEffortSource: result.actualEffort ? (report?.effort ? 'magpie-log' : 'response') : '',
-          reasoningTokens: reasoningTokens(result.usage), totalTokens: result.usage?.total_tokens ?? null,
+          reasoningTokens: reasoningTokens(result.usage) ?? report?.reasoningTokens ?? null,
+          totalTokens: result.usage?.total_tokens ?? (Number.isFinite(inputTokens) && Number.isFinite(outputTokens) ? inputTokens + outputTokens : null),
           visibleSummary: result.reasoning, report, finishReason: result.finishReason });
         assertResponseModel(config.model, result.responseModel || result.gatewayModel);
       } catch (error) {
@@ -855,14 +866,15 @@ function addUsage(total, next) {
 
 /**
  * 只负责“模型提出工具调用 → 本地执行 → 把结果送回模型”的通用循环。
- * 不限制轮数，直到模型交付正文或用户主动取消。
+ * 读取预算耗尽后进入一次成品生成。
  */
 async function runToolAgent(options = {}) {
   const {
     config, messages = [], tools = [], executeTool,
     signal, onDelta = () => {}, onEvent = () => {},
     finishToolName = '', finalInstruction = '', stopMarker = '', magpieCatalog,
-    readingReasoningEffort = 'high', finalReasoningEffort = 'high'
+    readingReasoningEffort = 'high', finalReasoningEffort = 'high',
+    maxReadingTurns = 6, maxToolCalls = 20, maxContextChars
   } = options;
   if (!Array.isArray(tools) || !tools.length) throw new ApiError('智能读取没有可用工具。');
   if (typeof executeTool !== 'function') throw new ApiError('智能读取缺少工具执行器。');
@@ -878,7 +890,7 @@ async function runToolAgent(options = {}) {
     onEvent({ type: 'agent-reading-done', turn, forced, summary });
     history.push({
       role: 'user',
-      content: `${String(finalInstruction || '').trim()}${summary ? `\n\n【读取阶段确认摘要】\n${summary}` : ''}`.trim()
+      content: `${String(finalInstruction || '').trim()}${summary ? `\n\n【读取阶段确认摘要】\n${summary.slice(0, 2000)}` : ''}`.trim()
     });
     onEvent({ type: 'agent-final-start', turn });
     const finalResult = await chatCompletion(config, history, {
@@ -886,6 +898,7 @@ async function runToolAgent(options = {}) {
       reasoningEffort: finalReasoningEffort,
       magpieCatalog,
       requestStage: 'final',
+      maxContextChars,
       stopMarker,
       onDelta: (delta, meta = {}) => {
         if (meta.type === 'reasoning') totalReasoning += delta;
@@ -912,8 +925,11 @@ async function runToolAgent(options = {}) {
     };
   };
 
-  for (let turn = 1; ; turn += 1) {
-    onEvent({ type: 'agent-turn', turn, unlimited: true });
+  const readingLimit = maxContextChars ? maxContextChars - finalInstruction.length - 4096 : Infinity;
+  let turn = 0;
+  while (turn < maxReadingTurns) {
+    turn += 1;
+    onEvent({ type: 'agent-turn', turn, maxReadingTurns, maxToolCalls });
     const result = await chatCompletion(config, history, {
       signal,
       tools,
@@ -921,6 +937,7 @@ async function runToolAgent(options = {}) {
       reasoningEffort: readingReasoningEffort,
       magpieCatalog,
       requestStage: 'reading',
+      maxContextChars,
       onDelta: (delta, meta = {}) => {
         if (meta.type === 'reasoning') totalReasoning += delta;
         // 读取阶段的普通文本也归入“思考/核对”区，避免模型误写草稿时被用户看成第一份成品。
@@ -930,13 +947,17 @@ async function runToolAgent(options = {}) {
     });
     totalUsage = addUsage(totalUsage, result.usage);
     responseModel = result.responseModel || responseModel;
-    const toolCalls = Array.isArray(result.toolCalls) ? result.toolCalls : [];
-    history.push(result.assistantMessage || {
+    const allCalls = Array.isArray(result.toolCalls) ? result.toolCalls : [];
+    const toolCalls = allCalls.slice(0, Math.max(0, maxToolCalls - toolHistory.length));
+    const assistant = {
+      ...result.assistantMessage,
       role: 'assistant',
       content: result.content || '',
-      reasoning_content: result.reasoning || '',
+      ...(result.reasoning ? { reasoning_content: result.reasoning } : {}),
       ...(toolCalls.length ? { tool_calls: toolCalls } : {})
-    });
+    };
+    if (allCalls.length && (!toolCalls.length
+        || requestContextLength([...history, assistant]) + toolCalls.length * 128 > readingLimit)) break;
 
     if (!toolCalls.length) {
       const candidateText = String(result.content || '').trim();
@@ -972,8 +993,10 @@ async function runToolAgent(options = {}) {
       };
     }
 
+    history.push(assistant);
     let finishRequested = null;
     let newInformation = false;
+    const perToolBudget = Math.max(0, Math.floor((readingLimit - requestContextLength(history)) / toolCalls.length) - 128);
     for (const call of toolCalls) {
       if (signal?.aborted) throw new ApiError('本次任务已取消。');
       const name = String(call.function?.name || 'unknown');
@@ -988,7 +1011,9 @@ async function runToolAgent(options = {}) {
         outcome = { content: `工具执行失败：${error?.message || String(error)}`, meta: { failed: true } };
       }
       if (typeof outcome === 'string') outcome = { content: outcome, meta: {} };
-      const content = String(outcome?.content || '（工具没有返回内容）');
+      const body = String(outcome?.content || '（工具没有返回内容）');
+      const content = body.length <= perToolBudget ? body
+        : body.slice(0, Math.max(0, Math.floor(perToolBudget / 2))) + '…（达到上下文预算）';
       const meta = outcome?.meta || {};
       if (name === finishToolName || meta.finishReading) {
         finishRequested = { summary: String(meta.summary || args.summary || '').trim() };
@@ -1003,6 +1028,9 @@ async function runToolAgent(options = {}) {
     }
     if (finishRequested) {
       return finishWithOneProduct({ turn, summary: finishRequested.summary });
+    }
+    if (toolHistory.length >= maxToolCalls || requestContextLength(history) + 512 >= readingLimit) {
+      return finishWithOneProduct({ turn, summary: '已达到本档位读取预算，使用已核对的资料完成。', forced: true });
     }
     if (newInformation) {
       noProgressTurns = 0;
@@ -1019,6 +1047,8 @@ async function runToolAgent(options = {}) {
       }
     }
   }
+  if (!finalInstruction) throw new ApiError('已达到智能读取上限。');
+  return finishWithOneProduct({ turn, summary: '已达到本档位读取预算，使用已核对的资料完成。', forced: true });
 }
 
 function sleep(ms, signal) {
@@ -1071,14 +1101,14 @@ class Conversation {
     const list = [];
     const nextStr = nextUserText !== undefined ? String(nextUserText) : '';
     const budget = Math.max(20000, Number(this.maxContextChars) || 900000);
-    let fixedChars = this.system.length + nextStr.length;
+    const fixedChars = this.system.length + nextStr.length + 128;
     // Evict oldest turns if cumulative history exceeds maxContextChars budget.
     const kept = [];
     let historyChars = 0;
     for (let i = this.turns.length - 1; i >= 0; i -= 1) {
       const turn = this.turns[i];
-      const cost = turn.user.length + turn.assistant.length;
-      if (fixedChars + historyChars + cost > budget && kept.length > 0) {
+      const cost = turn.user.length + turn.assistant.length + 64;
+      if (fixedChars + historyChars + cost > budget) {
         this.dropped += (i + 1);
         break;
       }
@@ -1951,7 +1981,8 @@ async function saveCheckpoint(checkpoint, payload) {
 async function runBatch(options) {
   const {
     episodes, kind, config, buildSystem, buildUser, save,
-    checkpoint, onEvent = () => {}, signal, groupOptions, prepareContent, repairContent, complete
+    checkpoint, onEvent = () => {}, signal, groupOptions, prepareContent, repairContent, complete,
+    maxRepairPasses = 1
   } = options;
 
   const event = (payload) => { try { onEvent(payload); } catch { /* 回调不应影响主流程 */ } };
@@ -2065,10 +2096,12 @@ async function runBatch(options) {
       return next;
     };
     let verdict = applyVerdict(validateStructure(kind, content, groupOptions));
-    if (!verdict.ok && typeof repairContent === 'function') {
-      event({ type: 'repair-start', episodeNumber, problems: verdict.problems });
+    for (let pass = 1; !verdict.ok && typeof repairContent === 'function' && pass <= maxRepairPasses; pass += 1) {
+      if (signal?.aborted) break;
+      event({ type: 'repair-start', episodeNumber, problems: verdict.problems, pass });
       try {
-        const repaired = await repairContent({ episodeNumber, content, verdict, userBlock, config, signal });
+        const repaired = await repairContent({ episodeNumber, content, verdict, userBlock, config, signal,
+          messages: conversation.messages(userBlock.text), onEvent: payload => event({ ...payload, episodeNumber }) });
         if (repaired?.content) {
           content = normalizeReply(repaired.content);
           if (typeof prepareContent === 'function') {
@@ -2080,13 +2113,15 @@ async function runBatch(options) {
         }
       } catch (error) {
         event({ type: 'repair-failed', episodeNumber, problems: [error?.message || String(error)] });
+        break;
       }
     }
     if (!verdict.ok) {
       failure = {
         episodeNumber,
         reason: `输出未通过结构校验：${verdict.problems.join(' ')}`,
-        structural: true,
+        structural: !signal?.aborted,
+        cancelled: Boolean(signal?.aborted),
         problems: verdict.problems,
         preview: content.slice(-160)
       };
@@ -2169,6 +2204,7 @@ module.exports = {
   SHOTLIST_COLUMNS,
   chatCompletion,
   runToolAgent,
+  requestContextLength,
   checkEpisodeFileName,
   configProblems,
   episodeNumberFromName,

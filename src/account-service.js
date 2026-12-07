@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const { writeFileAtomically } = require('./atomic-fs');
 const { verifyLeaseToken } = require('./account-core');
+const { createSerialQueue } = require('./workspace-sync');
 
 function normalizeServerUrl(raw) {
   const value = String(raw || '').trim();
@@ -75,7 +76,18 @@ function createAccountService({
 }) {
   const configPath = () => path.join(userData(), 'account-config.json');
   const sessionPath = () => path.join(userData(), 'account-session.json');
+  const serializeSession = createSerialQueue();
   let pendingBrowserAuth = null;
+  let sessionGeneration = 0;
+  let refreshFlight = null;
+  let lastRefreshAttempt = 0;
+  let leaseSync = null;
+
+  function changeSession() {
+    sessionGeneration += 1;
+    lastRefreshAttempt = 0;
+    leaseSync = null;
+  }
 
   function clearPendingBrowserAuth() {
     if (!pendingBrowserAuth) return;
@@ -111,7 +123,22 @@ function createAccountService({
 
   async function configureServer(serverBaseUrl) {
     const normalized = normalizeServerUrl(serverBaseUrl);
-    await writeFileAtomically(configPath(), JSON.stringify({ serverBaseUrl: normalized, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+    await serializeSession('account', async () => {
+      const previous = await getConfig();
+      if (normalized !== previous.serverBaseUrl) {
+        changeSession();
+        clearPendingBrowserAuth();
+        // Legacy sessions predate endpoint binding. Bind them to the previous
+        // endpoint before saving the new address.
+        const session = await readSession();
+        if (session && !session.serverBaseUrl && previous.serverBaseUrl) {
+          await saveSession({ ...session, serverBaseUrl: previous.serverBaseUrl });
+        } else if (session && !session.serverBaseUrl) {
+          await fs.rm(sessionPath(), { force: true });
+        }
+      }
+      await writeFileAtomically(configPath(), JSON.stringify({ serverBaseUrl: normalized, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+    });
     return status();
   }
 
@@ -120,6 +147,7 @@ function createAccountService({
     if (!raw || typeof raw !== 'object') return null;
     return {
       accountId: String(raw.accountId || ''),
+      serverBaseUrl: String(raw.serverBaseUrl || ''),
       accountLabel: String(raw.accountLabel || ''),
       displayName: String(raw.displayName || ''),
       accessToken: raw.accessTokenEnc ? decodeSecret(raw.accessTokenEnc) : '',
@@ -132,6 +160,7 @@ function createAccountService({
   async function saveSession(session) {
     const stored = {
       accountId: String(session.accountId || ''),
+      serverBaseUrl: String(session.serverBaseUrl || ''),
       accountLabel: String(session.accountLabel || ''),
       displayName: String(session.displayName || ''),
       accessTokenEnc: session.accessToken ? encodeSecret(session.accessToken) : '',
@@ -142,36 +171,42 @@ function createAccountService({
     await writeFileAtomically(sessionPath(), JSON.stringify(stored, null, 2), 'utf8');
   }
 
-  async function getVerifiedLease(now = Date.now()) {
+  async function sessionFor(serverBaseUrl) {
     const session = await readSession();
+    return session && (!session.serverBaseUrl || session.serverBaseUrl === serverBaseUrl) ? session : null;
+  }
+
+  async function getVerifiedLease(now = Date.now()) {
+    const session = await sessionFor((await getConfig()).serverBaseUrl);
     if (!session?.leaseToken) return null;
     return verifyLeaseToken(session.leaseToken, getPublicKeys(), getMachineCode(), now);
   }
 
   async function status() {
     const cfg = await getConfig();
-    const session = await readSession();
+    const session = await sessionFor(cfg.serverBaseUrl);
     const lease = session?.leaseToken ? verifyLeaseToken(session.leaseToken, getPublicKeys(), getMachineCode()) : null;
     return {
       configured: Boolean(cfg.serverBaseUrl),
       serverBaseUrl: cfg.serverBaseUrl,
       serverSource: cfg.serverSource || (cfg.serverBaseUrl ? 'user' : 'none'),
       mode: cfg.serverBaseUrl ? (session?.accountId ? 'authenticated' : 'online-ready') : 'local-offline',
-      authenticated: Boolean(session?.accountId && (session?.accessToken || lease?.valid)),
+      authenticated: Boolean(session?.accountId && (session?.accessToken || session?.refreshToken || lease?.valid)),
       accountId: session?.accountId || '',
       accountLabel: session?.accountLabel || '',
       displayName: session?.displayName || '',
       deviceId: getMachineCode(),
       pendingBrowserAuth: Boolean(pendingBrowserAuth),
+      leaseSync,
       lease: lease ? {
         valid: Boolean(lease.valid),
         reason: lease.reason || '',
         plan: lease.plan?.id || '',
         planLabel: lease.plan?.label || '',
-        leaseExpiresAt: lease.leaseExpiresAt || null,
+        leaseExpiresAt: lease.leaseExpiresAt || lease.payload?.leaseExpiresAt || null,
         leaseRemainingDays: lease.leaseRemainingDays ?? null,
         graceWarning: Boolean(lease.graceWarning),
-        planExpiresAt: lease.planExpiresAt || null,
+        planExpiresAt: lease.planExpiresAt || lease.payload?.planExpiresAt || null,
         entitlements: lease.entitlements || null
       } : null
     };
@@ -241,24 +276,34 @@ function createAccountService({
     };
   }
 
-  async function persistAuthenticatedPayload(data, fallbackLabel = '') {
+  async function persistAuthenticatedPayload(data, cfg, generation, fallbackLabel = '') {
     if (!data?.accountId || !data?.accessToken) throw new Error('服务端返回了不完整的登录会话。');
     if (data.leaseToken) {
       const check = verifyLeaseToken(data.leaseToken, getPublicKeys(), getMachineCode());
-      if (!check.valid) throw new Error(`服务端返回的授权租约校验失败：${check.reason}`);
+      if (!check.valid || check.accountId !== data.accountId) {
+        throw new Error(`服务端返回的授权租约校验失败：${check.reason || '授权对应的账号与登录账号不符。'}`);
+      }
     }
-    await saveSession({
-      accountId: data.accountId,
-      accountLabel: data.accountLabel || fallbackLabel,
-      displayName: data.displayName || '',
-      accessToken: data.accessToken,
-      refreshToken: data.refreshToken || '',
-      leaseToken: data.leaseToken || ''
+    return serializeSession('account', async () => {
+      if (generation !== sessionGeneration || cfg.serverBaseUrl !== (await getConfig()).serverBaseUrl) {
+        throw new Error('账号设置已变更，请重新登录。');
+      }
+      changeSession();
+      await saveSession({
+        accountId: data.accountId,
+        serverBaseUrl: cfg.serverBaseUrl,
+        accountLabel: data.accountLabel || fallbackLabel,
+        displayName: data.displayName || '',
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken || '',
+        leaseToken: data.leaseToken || ''
+      });
+      return status();
     });
-    return status();
   }
 
   async function register({ email = '', code = '', password = '', displayName = '', acceptedTerms = true, deviceName = '' } = {}) {
+    const generation = sessionGeneration;
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) {
       throw new Error('当前为纯本地离线模式，尚未配置正式账号服务端地址。为保障安全，软件不提供模拟假登录。');
@@ -281,10 +326,11 @@ function createAccountService({
       }
     });
     if (!res.ok) throw new Error(res.data?.message || `注册失败（HTTP ${res.status}）`);
-    return persistAuthenticatedPayload(res.data, cleanEmail);
+    return persistAuthenticatedPayload(res.data, cfg, generation, cleanEmail);
   }
 
   async function login({ identifier = '', credential = '', method = 'password', deviceName = '' } = {}) {
+    const generation = sessionGeneration;
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) {
       throw new Error('当前为纯本地离线模式，尚未配置正式账号服务端地址。为保障安全，软件不提供模拟假登录。');
@@ -304,10 +350,11 @@ function createAccountService({
       }
     });
     if (!res.ok) throw new Error(res.data?.message || `登录失败（HTTP ${res.status}）`);
-    return persistAuthenticatedPayload(res.data, id);
+    return persistAuthenticatedPayload(res.data, cfg, generation, id);
   }
 
   async function exchangeDesktopGrant({ grantCode = '', codeVerifier = '', deviceName = '' } = {}) {
+    const generation = sessionGeneration;
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) throw new Error('尚未配置账号服务端地址。');
     const cleanGrant = String(grantCode || '').trim();
@@ -325,7 +372,7 @@ function createAccountService({
     });
     if (!res.ok) throw new Error(res.data?.message || `官网授权兑换失败（HTTP ${res.status}）`);
     clearPendingBrowserAuth();
-    return persistAuthenticatedPayload(res.data);
+    return persistAuthenticatedPayload(res.data, cfg, generation);
   }
 
   async function startBrowserAuth({ mode = 'login', openExternal, deviceName = '', onCompleted } = {}) {
@@ -447,6 +494,7 @@ function createAccountService({
   }
 
   async function resetPassword({ email = '', code = '', newPassword = '' } = {}) {
+    const generation = sessionGeneration;
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) throw new Error('尚未配置账号服务端地址。');
     const cleanEmail = String(email || '').trim().toLowerCase();
@@ -458,14 +506,14 @@ function createAccountService({
       body: { email: cleanEmail, code: String(code).trim(), newPassword: String(newPassword) }
     });
     if (!res.ok) throw new Error(res.data?.message || `重置密码失败（HTTP ${res.status}）`);
-    await fs.rm(sessionPath(), { force: true }).catch(() => {});
+    await clearSession(generation, cfg.serverBaseUrl);
     return { ok: true, message: res.data?.message || '密码已重置，请使用新密码登录。', status: await status() };
   }
 
   async function changePassword({ currentPassword = '', newPassword = '', revokeOtherSessions = true } = {}) {
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) throw new Error('尚未配置账号服务端地址。');
-    const session = await readSession();
+    const session = await sessionFor(cfg.serverBaseUrl);
     if (!session?.accessToken) throw new Error('请先登录账号。');
     const res = await httpRequest(`${cfg.serverBaseUrl}/v1/auth/change-password`, {
       method: 'POST',
@@ -476,36 +524,73 @@ function createAccountService({
     return { ok: true, message: res.data?.message || '密码修改成功。' };
   }
 
-  async function refreshLease() {
+  async function refreshLease({ automatic = false, minIntervalMs = 60000 } = {}) {
+    const generation = sessionGeneration;
     const cfg = await getConfig();
-    if (!cfg.serverBaseUrl) throw new Error('尚未配置账号服务端地址。');
-    const session = await readSession();
-    if (!session?.accessToken && !session?.refreshToken) throw new Error('当前未登录账号。');
-    const res = await httpRequest(`${cfg.serverBaseUrl}/v1/lease/refresh`, {
-      method: 'POST',
-      headers: session.accessToken ? { Authorization: `Bearer ${session.accessToken}` } : {},
-      body: { deviceId: getMachineCode(), refreshToken: session.refreshToken || undefined }
-    });
-    if (!res.ok) throw new Error(res.data?.message || `刷新租约失败（HTTP ${res.status}）`);
-    const leaseToken = String(res.data?.leaseToken || '').trim();
-    if (leaseToken) {
-      const check = verifyLeaseToken(leaseToken, getPublicKeys(), getMachineCode());
-      if (!check.valid) throw new Error(`新租约签名或状态无效：${check.reason}`);
+    const session = await sessionFor(cfg.serverBaseUrl);
+    if (generation !== sessionGeneration) return null;
+    if (!cfg.serverBaseUrl || (!session?.accessToken && !session?.refreshToken)) {
+      if (automatic) return null;
+      throw new Error(cfg.serverBaseUrl ? '当前未登录账号。' : '尚未配置账号服务端地址。');
     }
-    await saveSession({
-      ...session,
-      displayName: res.data?.displayName ?? session.displayName,
-      accessToken: res.data.accessToken || session.accessToken,
-      refreshToken: res.data.refreshToken || session.refreshToken,
-      leaseToken
-    });
-    return status();
+    if (refreshFlight?.generation === generation && refreshFlight.serverBaseUrl === cfg.serverBaseUrl) return refreshFlight.promise;
+    if (automatic && Date.now() - lastRefreshAttempt < minIntervalMs) return null;
+    lastRefreshAttempt = Date.now();
+    const promise = (async () => {
+      let res;
+      try {
+        res = await httpRequest(`${cfg.serverBaseUrl}/v1/lease/refresh`, {
+          method: 'POST', timeoutMs: 8000,
+          headers: session.accessToken ? { Authorization: `Bearer ${session.accessToken}` } : {},
+          body: { deviceId: getMachineCode(), refreshToken: session.refreshToken || undefined }
+        });
+      } catch {}
+      return serializeSession('account', async () => {
+        const current = await sessionFor(cfg.serverBaseUrl);
+        if (generation !== sessionGeneration || !current || current.updatedAt !== session.updatedAt
+            || current.leaseToken !== session.leaseToken || (await getConfig()).serverBaseUrl !== cfg.serverBaseUrl) return null;
+        const at = new Date().toISOString();
+        const data = res?.data;
+        if ([401, 403].includes(res?.status)
+            && /登录会话已失效|账号状态异常|账号已被禁用|设备识别码与当前会话不匹配/.test(data?.message || '')) {
+          await fs.rm(sessionPath(), { force: true });
+          changeSession();
+          leaseSync = { state: 'signed-out', at, message: data.message };
+        } else if (!res?.ok) {
+          leaseSync = { state: 'unreachable', at, message: '暂时无法同步会员状态。' };
+        } else {
+          const leaseToken = typeof data?.leaseToken === 'string' ? data.leaseToken.trim() : null;
+          const check = leaseToken && verifyLeaseToken(leaseToken, getPublicKeys(), getMachineCode());
+          const valid = leaseToken ? check.valid && check.accountId === current.accountId
+            : leaseToken === '' && data?.accountId === current.accountId && data?.plan === 'free';
+          if ((data?.accountId && data.accountId !== current.accountId) || !valid) {
+            leaseSync = { state: 'invalid', at, message: check?.reason || '账号服务返回的会员状态无法验证。' };
+          } else {
+            await saveSession({
+              ...current,
+              serverBaseUrl: cfg.serverBaseUrl,
+              displayName: data.displayName ?? current.displayName,
+              accessToken: data.accessToken || current.accessToken,
+              refreshToken: data.refreshToken || current.refreshToken,
+              leaseToken
+            });
+            leaseSync = { state: 'synced', at };
+          }
+        }
+        return status();
+      });
+    })();
+    const flight = { generation, serverBaseUrl: cfg.serverBaseUrl, promise };
+    refreshFlight = flight;
+    try { return await promise; }
+    finally { if (refreshFlight === flight) refreshFlight = null; }
   }
 
   async function redeemCode(code = '') {
+    const generation = sessionGeneration;
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) throw new Error('尚未配置账号服务端地址。');
-    const session = await readSession();
+    const session = await sessionFor(cfg.serverBaseUrl);
     if (!session?.accessToken) throw new Error('请先登录账号后再使用兑换码。');
     const cleanCode = String(code || '').trim().toUpperCase();
     if (!cleanCode) throw new Error('请输入兑换码。');
@@ -518,11 +603,16 @@ function createAccountService({
     const leaseToken = String(res.data?.leaseToken || '').trim();
     if (leaseToken) {
       const check = verifyLeaseToken(leaseToken, getPublicKeys(), getMachineCode());
-      if (!check.valid) throw new Error(`兑换后签发的租约校验失败：${check.reason}`);
+      if (!check.valid || check.accountId !== session.accountId) {
+        throw new Error(`兑换后签发的租约校验失败：${check.reason || '授权对应的账号与登录账号不符。'}`);
+      }
     }
-    await saveSession({
-      ...session,
-      leaseToken: leaseToken || session.leaseToken
+    await serializeSession('account', async () => {
+      const current = await sessionFor(cfg.serverBaseUrl);
+      if (generation !== sessionGeneration || current?.accountId !== session.accountId
+          || (await getConfig()).serverBaseUrl !== cfg.serverBaseUrl) throw new Error('账号已切换，请到官网核对兑换记录。');
+      await saveSession({ ...current, serverBaseUrl: cfg.serverBaseUrl, leaseToken: leaseToken || current.leaseToken });
+      leaseSync = { state: 'synced', at: new Date().toISOString() };
     });
     return {
       ok: true,
@@ -535,7 +625,7 @@ function createAccountService({
   async function listDevices() {
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) return { configured: false, maxDevices: 0, devices: [] };
-    const session = await readSession();
+    const session = await sessionFor(cfg.serverBaseUrl);
     if (!session?.accessToken) throw new Error('请先登录账号后再查看设备列表。');
     const res = await httpRequest(`${cfg.serverBaseUrl}/v1/devices`, {
       method: 'GET',
@@ -550,9 +640,10 @@ function createAccountService({
   }
 
   async function unbindDevice(deviceId = '') {
+    const generation = sessionGeneration;
     const cfg = await getConfig();
     if (!cfg.serverBaseUrl) throw new Error('尚未配置账号服务端地址。');
-    const session = await readSession();
+    const session = await sessionFor(cfg.serverBaseUrl);
     if (!session?.accessToken) throw new Error('请先登录账号。');
     const target = String(deviceId || '').trim().toUpperCase();
     if (!target) throw new Error('缺少目标设备识别码。');
@@ -562,16 +653,27 @@ function createAccountService({
     });
     if (!res.ok) throw new Error(res.data?.message || `解绑设备失败（HTTP ${res.status}）`);
     if (target === String(getMachineCode() || '').trim().toUpperCase()) {
-      await fs.rm(sessionPath(), { force: true }).catch(() => {});
+      await clearSession(generation, cfg.serverBaseUrl);
     }
     return { ok: true, status: await status() };
   }
 
+  async function clearSession(generation, serverBaseUrl) {
+    return serializeSession('account', async () => {
+      if (generation !== sessionGeneration || serverBaseUrl !== (await getConfig()).serverBaseUrl) return false;
+      await fs.rm(sessionPath(), { force: true });
+      changeSession();
+      clearPendingBrowserAuth();
+      return true;
+    });
+  }
+
   async function logout() {
-    const cfg = await getConfig();
-    const session = await readSession();
-    if (cfg.serverBaseUrl && session?.accessToken) {
-      await httpRequest(`${cfg.serverBaseUrl}/v1/auth/logout`, {
+    const generation = sessionGeneration;
+    const { serverBaseUrl } = await getConfig();
+    const session = await sessionFor(serverBaseUrl);
+    if (await clearSession(generation, serverBaseUrl) && serverBaseUrl && session?.accessToken) {
+      await httpRequest(`${serverBaseUrl}/v1/auth/logout`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.accessToken}` },
         body: { deviceId: getMachineCode() }

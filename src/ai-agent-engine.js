@@ -16,7 +16,6 @@ const AI_TIERS = Object.freeze({
     readingEffort: 'low',
     finalEffort: 'low',
     enableTools: false,
-    enableSelfCheck: false,
     maxRepairPasses: 0,
     maxContextChars: 120000,
     maxAttempts: 2
@@ -28,7 +27,6 @@ const AI_TIERS = Object.freeze({
     readingEffort: 'medium',
     finalEffort: 'medium',
     enableTools: false,
-    enableSelfCheck: true,
     maxRepairPasses: 1,
     maxContextChars: 360000,
     maxAttempts: 3
@@ -40,7 +38,8 @@ const AI_TIERS = Object.freeze({
     readingEffort: 'medium',
     finalEffort: 'high',
     enableTools: true,
-    enableSelfCheck: true,
+    maxReadingTurns: 3,
+    maxToolCalls: 8,
     maxRepairPasses: 1,
     maxContextChars: 700000,
     maxAttempts: 3
@@ -49,10 +48,11 @@ const AI_TIERS = Object.freeze({
     id: 'agent',
     label: 'Agent 模式',
     description: '复杂长篇任务、跨集连贯性排查与深度改稿，主动检索多文件、调用本地校验工具并多轮修正。',
-    readingEffort: 'medium',
+    readingEffort: 'high',
     finalEffort: 'high',
     enableTools: true,
-    enableSelfCheck: true,
+    maxReadingTurns: 6,
+    maxToolCalls: 20,
     maxRepairPasses: 2,
     maxContextChars: 900000,
     maxAttempts: 3
@@ -105,32 +105,37 @@ function classifyTaskIntent({ task = '', question = '', hasDocuments = false, ex
  * instead of minified JSON.stringify() (saves ~25-35% tokens & preserves prose/tables).
  */
 function formatMarkdownContext(sections = [], { maxChars = 600000 } = {}) {
-  const blocks = [];
-  let used = 0;
-  for (const section of sections) {
-    if (!section || !section.title) continue;
+  const prepared = sections.filter(section => section?.title).map(section => {
     const body = typeof section.content === 'string'
       ? section.content.trim()
       : (section.content != null ? JSON.stringify(section.content, null, 2) : '');
-    if (!body) continue;
-    const header = `### ${section.title}\n`;
-    const budget = Math.max(0, maxChars - used - header.length - 4);
-    if (budget <= 100 && !section.required) {
-      blocks.push(`${header}（因上下文预算已满已省略，可用只读工具按需查阅）`);
-      continue;
-    }
-    let slice = body;
-    if (section.maxChars && slice.length > section.maxChars) {
-      slice = `${slice.slice(0, section.maxChars)}\n…（本节已按预算截取，原长 ${body.length} 字）`;
-    }
-    if (slice.length > budget && budget > 120) {
-      slice = `${slice.slice(0, budget)}\n…（已按总预算截取，原长 ${body.length} 字）`;
-    }
-    const block = `${header}${slice}`;
-    blocks.push(block);
-    used += block.length + 2;
+    return { ...section, body, header: `### ${section.title}\n` };
+  }).filter(section => section.body);
+  const blocks = new Map();
+  let remaining = Math.max(0, Math.floor(Number(maxChars) || 0));
+  const required = prepared.filter(section => section.required);
+  const optional = prepared.filter(section => !section.required);
+  const requiredChars = required.reduce((sum, section) => sum + section.header.length
+    + Math.min(section.body.length, section.maxChars || Infinity) + 2, 0);
+  let requiredLeft = required.length;
+  for (const section of [...required, ...optional]) {
+    const blockBudget = section.required && requiredChars > maxChars ? Math.floor(remaining / requiredLeft) : remaining;
+    if (section.required) requiredLeft -= 1;
+    const limit = Math.min(blockBudget - section.header.length - 2, section.maxChars || Infinity);
+    if (limit <= 0) continue;
+    const suffix = '\n…（已按上下文预算截取）';
+    const body = section.body.length <= limit ? section.body
+      : limit > suffix.length ? section.body.slice(0, limit - suffix.length) + suffix : section.body.slice(0, limit);
+    blocks.set(section, section.header + body);
+    remaining -= section.header.length + body.length + 2;
   }
-  return blocks.join('\n\n');
+  return prepared.map(section => blocks.get(section)).filter(Boolean).join('\n\n');
+}
+
+function tokenCount(value) {
+  if (value == null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
 }
 
 /**
@@ -144,16 +149,16 @@ async function recordAiUsage(project, entry = {}) {
     const dir = path.join(path.resolve(projectPath), '.ai-director');
     await fs.mkdir(dir, { recursive: true });
     const usage = entry.usage || {};
-    const promptTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0) || 0;
-    const completionTokens = Number(usage.completion_tokens ?? usage.output_tokens ?? 0) || 0;
-    const reasoningTokens = Number(
+    const promptTokens = tokenCount(usage.prompt_tokens ?? usage.input_tokens);
+    const completionTokens = tokenCount(usage.completion_tokens ?? usage.output_tokens);
+    const reasoningTokens = Object.hasOwn(entry, 'reasoningTokens') ? tokenCount(entry.reasoningTokens) : tokenCount(
       usage.completion_tokens_details?.reasoning_tokens
       ?? usage.output_tokens_details?.reasoning_tokens
-      ?? usage.reasoning_tokens
-      ?? 0
-    ) || 0;
-    const totalTokens = Number(usage.total_tokens) || (promptTokens + completionTokens);
+      ?? usage.reasoning_tokens);
+    const totalTokens = Object.hasOwn(entry, 'totalTokens') ? tokenCount(entry.totalTokens) : tokenCount(usage.total_tokens)
+      ?? (promptTokens !== null && completionTokens !== null ? promptTokens + completionTokens : null);
     const record = {
+      version: 2,
       at: new Date().toISOString(),
       task: String(entry.task || ''),
       tier: String(entry.tier || ''),
@@ -179,29 +184,32 @@ async function recordAiUsage(project, entry = {}) {
 }
 
 async function readAiUsageSummary(project, { limit = 500 } = {}) {
+  const empty = { count: 0, totalTokens: null, promptTokens: null, completionTokens: null, reasoningTokens: null,
+    totalReported: 0, reasoningReported: 0, recent: [] };
   try {
     const projectPath = project?.projectPath;
-    if (!projectPath) return { count: 0, totalTokens: 0, reasoningTokens: 0, recent: [] };
+    if (!projectPath) return empty;
     const raw = await fs.readFile(path.join(path.resolve(projectPath), '.ai-director', 'ai-usage.jsonl'), 'utf8');
     const lines = raw.trim().split(/\r?\n/).filter(Boolean).slice(-limit);
     const rows = [];
-    let totalTokens = 0;
-    let promptTokens = 0;
-    let completionTokens = 0;
-    let reasoningTokens = 0;
+    const summary = { ...empty };
     for (const line of lines) {
       try {
         const row = JSON.parse(line);
+        if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+        for (const field of ['totalTokens', 'promptTokens', 'completionTokens', 'reasoningTokens']) {
+          // Older records conflated absent values with zero.
+          row[field] = row.version === 2 ? tokenCount(row[field]) : (tokenCount(row[field]) || null);
+          if (row[field] !== null) summary[field] = (summary[field] ?? 0) + row[field];
+        }
+        if (row.totalTokens !== null) summary.totalReported += 1;
+        if (row.reasoningTokens !== null) summary.reasoningReported += 1;
         rows.push(row);
-        totalTokens += Number(row.totalTokens) || 0;
-        promptTokens += Number(row.promptTokens) || 0;
-        completionTokens += Number(row.completionTokens) || 0;
-        reasoningTokens += Number(row.reasoningTokens) || 0;
       } catch { /* ignore malformed line */ }
     }
-    return { count: rows.length, totalTokens, promptTokens, completionTokens, reasoningTokens, recent: rows.slice(-30).reverse() };
+    return { ...summary, count: rows.length, recent: rows.slice(-30).reverse() };
   } catch {
-    return { count: 0, totalTokens: 0, promptTokens: 0, completionTokens: 0, reasoningTokens: 0, recent: [] };
+    return empty;
   }
 }
 

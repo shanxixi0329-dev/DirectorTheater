@@ -37,11 +37,25 @@ function createWorkspaceService({ key, projectByPath, outputPath, readDocument, 
       const base = projects.get(sender)?.get(key(incoming.projectPath));
       if (!base && latest) throw new Error('请先在当前窗口打开项目，再保存修改。');
       args[1] = base && latest ? mergeProject(base, incoming, latest) : incoming;
-      const result = await action();
-      // Remember exactly the snapshot submitted by this renderer, not the
-      // merged result: its live editor may contain newer unsaved input.
-      remember(sender, channel === 'projects:rescan' ? result : incoming);
-      broadcast('workspace:changed', { type: 'project', projectPath: result.projectPath }, sender);
+      let result;
+      try { result = await action(); }
+      catch (error) {
+        if (error.localDraftSaved) remember(sender, incoming);
+        throw error;
+      }
+      if (channel === 'projects:save' && !args[2]?.deferRemote) {
+        result = structuredClone(result);
+        for (const kind of ['source', 'outline', 'script', 'shotlist', 'storyboard']) {
+          if (!incoming[kind] || !result[kind]) continue;
+          for (const field of ['content', 'checks', 'workspaceVersion']) {
+            if (Object.hasOwn(incoming[kind], field)) result[kind][field] = incoming[kind][field];
+          }
+        }
+      }
+      // A renderer acknowledges the committed snapshot after reconciling it
+      // with any new edits. Until then its submitted values are the baseline.
+      remember(sender, channel === 'projects:save' ? incoming : result);
+      if (channel === 'projects:rescan') broadcast('workspace:changed', { type: 'project', projectPath: result.projectPath }, sender);
       return channel === 'projects:rescan' ? projectReply(sender, result) : result;
     }
     if (['documents:save', 'documents:export-word'].includes(channel)) {
@@ -82,7 +96,7 @@ function createWorkspaceService({ key, projectByPath, outputPath, readDocument, 
       });
     }
     let result = await action();
-    if (['projects:open', 'projects:create', 'projects:adopt-folder', 'projects:rescan'].includes(channel) && result?.projectPath) {
+    if (['projects:open', 'projects:create', 'projects:adopt-folder', 'projects:reload-shared'].includes(channel) && result?.projectPath) {
       result = projectReply(sender, result);
     }
     if (channel === 'documents:open' || channel === 'episodes:finalize-output') learn(sender, result);
@@ -98,7 +112,8 @@ function createWorkspaceService({ key, projectByPath, outputPath, readDocument, 
     }
     return result;
   }
-  const indexChannels = new Set(['projects:save', 'projects:rescan', 'projects:open', 'projects:create', 'projects:adopt-folder', 'projects:forget']);
+  const indexChannels = new Set(['projects:save', 'projects:rescan', 'projects:open', 'projects:create', 'projects:adopt-folder',
+    'projects:reload-shared', 'projects:flush-writes', 'projects:forget']);
   return { handle: (channel, args, action) => indexChannels.has(channel) ? serial('project-index', () => dispatch(channel, args, action)) : dispatch(channel, args, action),
     release: sender => { projects.delete(sender); documents.delete(sender); } };
 }

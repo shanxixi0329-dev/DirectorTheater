@@ -5,8 +5,9 @@ const crypto = require('node:crypto');
 
 const RETRY_CODES = new Set(['EACCES', 'EBUSY', 'EPERM']);
 
-async function renameWithRetry(from, to, maxAttempts = 6) {
+async function renameWithRetry(from, to, maxAttempts = 6, beforeReplace) {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (beforeReplace) await beforeReplace();
     try {
       await fs.rename(from, to);
       return;
@@ -42,7 +43,7 @@ async function writeFileAtomically(filePath, content, options = {}) {
         if (err?.code !== 'ENOENT') throw err;
       });
     }
-    await renameWithRetry(tempPath, filePath);
+    await renameWithRetry(tempPath, filePath, 6, opts.beforeReplace);
   } finally {
     if (handle) await handle.close().catch(() => {});
     await fs.rm(tempPath, { force: true }).catch(() => {});

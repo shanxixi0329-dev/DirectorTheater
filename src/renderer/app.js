@@ -154,7 +154,7 @@ const htmlLibraryUI = window.createHtmlLibraryUI({project:()=>state.project,view
 const projectScreeningUI = window.createProjectScreeningUI({
   api: window.directorApi,
   projects: () => state.projects,
-  activeProject: () => state.project?.id,
+  activeProject: () => state.project,
   escape: value => escapeHTML(value),
   canEdit: () => membershipCanEdit(),
   onCreateProject: (seed, screeningRunId) => createProjectModal(seed, { screeningRunId })
@@ -1082,10 +1082,15 @@ function renderSaveState() {
   const failed = kind && state.saveErrors[kind];
   const dirty = kind ? state.documentDirty[kind] : dirtyDocumentKinds().length || state.dirty;
   const sync = state.projectSync.get(projectPathKey(state.project.projectPath));
-  const syncError = sync?.status === 'error';
+  const syncError = sync?.status === 'error' || sync?.status === 'live-conflict';
+  const conflict = syncError && sync.code === 'PROJECT_METADATA_CONFLICT';
   const syncing = sync && ['queued', 'saving'].includes(sync.status);
-  const text = saving ? '正在保存…' : failed ? '保存失败 · 请重试' : dirty ? '未保存 · Ctrl+S' : kind && !state.project.activeFiles?.[kind] ? '尚未创建文件' : syncError ? '正文已保存 · 项目资料同步失败' : syncing ? '已保存 · 项目资料同步中' : '已保存';
-  return `<span class="workspace-save-status ${saving ? 'saving' : failed || syncError ? 'error' : dirty ? 'unsaved' : 'saved'}" title="${escapeHTML(failed || sync?.error || (dirty ? '当前修改仍在编辑器中，按 Ctrl+S 保存；Ctrl+Shift+S 保存所有修改。' : 'Ctrl+S 保存当前文档；Ctrl+Shift+S 保存所有修改。'))}">${text}</span>${syncError ? '<button class="button quiet small" data-action="retry-project-sync">重试同步</button>' : ''}`;
+  const text = saving ? '正在保存…' : failed ? '保存失败 · 请重试'
+    : sync?.status === 'live-conflict' ? '共享资料冲突 · 本窗修改待核对'
+    : conflict ? '共享资料冲突 · 本机草稿已保留' : syncError ? '资料同步失败 · 本机草稿已保留'
+    : dirty ? '未保存 · Ctrl+S' : syncing ? '本机已保存 · 资料同步中'
+    : kind && !state.project.activeFiles?.[kind] ? '尚未创建文件' : '已保存';
+  return `<span class="workspace-save-status ${saving ? 'saving' : failed || syncError ? 'error' : dirty ? 'unsaved' : 'saved'}" title="${escapeHTML(failed || sync?.error || (dirty ? '当前修改仍在编辑器中，按 Ctrl+S 保存；Ctrl+Shift+S 保存所有修改。' : 'Ctrl+S 保存当前文档；Ctrl+Shift+S 保存所有修改。'))}">${text}</span>${syncError ? '<button class="button quiet small" data-action="retry-project-sync">重试同步</button>' : ''}${conflict ? '<button class="button quiet small" data-action="export-project-draft">导出草稿</button><button class="button quiet small" data-action="reload-shared-project" title="先导出本机草稿，再读取共享资料">读取共享版…</button>' : ''}`;
 }
 
 function updateSaveIndicators() {
@@ -1099,8 +1104,8 @@ function updateSaveIndicators() {
   }
   const label = document.querySelector('.save-state');
   const sync = state.projectSync.get(projectPathKey(state.project?.projectPath));
-  if (label && !state.dirty) label.textContent = sync?.status === 'error' ? '已保存 · 资料同步失败'
-    : sync && ['queued', 'saving'].includes(sync.status) ? '已保存 · 资料同步中' : '已保存';
+  if (label && !state.dirty) label.textContent = sync?.status === 'error' ? '资料同步失败 · 已保留本机草稿'
+    : sync && ['queued', 'saving'].includes(sync.status) ? '本机已保存 · 资料同步中' : '已保存';
   document.querySelectorAll('[data-action="save-document"]').forEach(button => {
     const saving = [...state.savingDocuments.values()].some(item => item.project === state.project && item.kind === button.dataset.kind && Number(item.episode) === Number(state.project?.currentEpisode));
     if (saving || button.dataset.uiDone !== 'true') {
@@ -1240,6 +1245,7 @@ const membershipSafeActions = new Set([
   'ux-check-defaults', 'ux-check-none', 'ux-replace-history', 'ux-backup-open', 'ux-backup-copy',
   'workspace-open', 'workspace-focus', 'workspace-focus-mode', 'workspace-move-screen',
   'workspace-copy-draft', 'workspace-reload',
+  'export-project-draft', 'reload-shared-project',
   'director-refresh', 'director-select', 'director-more-assets', 'director-edit-asset',
   'director-cancel-asset', 'director-stop',
   'flow-open-outputs', 'flow-open-reports', 'flow-library-refresh', 'flow-library-fullscreen',
@@ -1271,6 +1277,10 @@ function formatMembershipDate(value) {
   if (!value) return '永久';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('zh-CN');
+}
+
+function membershipValidityText(member) {
+  return member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`);
 }
 
 function renderMembershipModal() {
@@ -1426,11 +1436,12 @@ function renderMembershipModal() {
     <div class="settings-center-body">
       ${sideNav}
       <div class="settings-center-pane">
-        ${showIdentityBanner ? `<section class="membership-current ${member.active ? 'active' : 'expired'}"><div><span>当前身份</span><strong>${escapeHTML(member.planLabel || '读取中')}</strong><small>${escapeHTML(member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`))}</small></div><span class="membership-state">${member.canEdit ? '可编辑' : '只读'}</span></section>` : ''}
+        ${showIdentityBanner ? `<section class="membership-current ${member.active ? 'active' : 'expired'}"><div><span>当前身份</span><strong>${escapeHTML(member.planLabel || '读取中')}</strong><small>${escapeHTML(membershipValidityText(member))}</small></div><span class="membership-state">${member.canEdit ? '可编辑' : '只读'}</span></section>` : ''}
         ${activePane}
       </div>
     </div>
   </div></div>`;
+  if (activeTab === 'account') accountUI?.bindLiveHandlers(modalRoot);
   const dropzone = modalRoot.querySelector('#membership-dropzone');
   if (dropzone) {
     dropzone.addEventListener('dragover', ev => { ev.preventDefault(); dropzone.classList.add('is-dragover'); });
@@ -1538,9 +1549,8 @@ async function refreshMembership({ loadTemplates = true } = {}) {
     try { state.account = await window.directorApi.accountStatus(); }
     catch { state.account = null; }
   }
-  state.builtinTemplates = [];
-  if (loadTemplates && membershipCanUseBuiltinTemplates()) {
-    state.builtinTemplates = await window.directorApi.builtinTemplates();
+  if (loadTemplates) {
+    state.builtinTemplates = membershipCanUseBuiltinTemplates() ? await window.directorApi.builtinTemplates() : [];
   }
   return state.membership;
 }
@@ -2568,15 +2578,33 @@ async function saveProject({ renderAfter = true, preserveViewport = true, deferR
     if (renderAfter && preserveViewport) preserveViewportForNextRender();
     syncActiveEpisode();
     const revision = state.changeRevision;
-    const saved = await window.directorApi.saveProject(project, { deferRemote });
+    const submitted = deferRemote ? project : structuredClone(project);
+    const saved = await window.directorApi.saveProject(submitted, { deferRemote });
     if (state.project !== project) return false;
-    // The response is a snapshot taken before I/O. Replacing the live object
-    // would erase text and settings entered while the save was in progress.
-    project.updatedAt = saved.updatedAt;
+    if (deferRemote) project.updatedAt = saved.updatedAt;
+    else {
+      // Keep input entered during disk I/O while bringing in shared metadata.
+      let reconciled;
+      try { reconciled = window.DirectorProjectSync.mergeProject(submitted, project, saved); }
+      catch (error) {
+        const key = projectPathKey(project.projectPath);
+        state.projectSync.set(key, { ...state.projectSync.get(key), status: 'live-conflict',
+          code: 'PROJECT_METADATA_CONFLICT', error: error.message });
+        state.dirty = true;
+        updateSaveIndicators();
+        throw error;
+      }
+      for (const field of Object.keys(project)) {
+        if (!Object.hasOwn(reconciled, field)) delete project[field];
+      }
+      Object.assign(project, reconciled);
+      await window.directorApi.workspaceAccept(saved);
+      if (state.project !== project) return false;
+    }
     state.projects = state.projects.map(item => item.id === project.id ? project : item);
     if (state.changeRevision === revision) state.dirty = dirtyDocumentKinds().length > 0;
     updateSaveIndicators();
-    if (renderAfter) render();
+    if (renderAfter && !compositionActive) render();
     if (renderAfter) showToast(state.dirty ? '已保存此前修改；仍有新修改待保存。' : '项目已保存到项目文件夹。');
     return true;
   });
@@ -3384,7 +3412,7 @@ async function switchProject(project, options = {}) {
     const rightPath = String(right.projectPath || '').replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
     return Boolean(left.id && right.id && left.id === right.id) || Boolean(leftPath && rightPath && leftPath === rightPath);
   };
-  if (sameProject(state.project, project) && project && !state.projectSwitchPending) {
+  if (!options.forceReload && sameProject(state.project, project) && project && !state.projectSwitchPending) {
     if (options.view) state.view = options.view;
     rememberActiveProject(state.project);
     state.projectChooserOpen = false;
@@ -3420,7 +3448,7 @@ async function switchProject(project, options = {}) {
       else state.projects.unshift(project);
     }
     if (state.projectSwitchToken !== token) return false;
-    if (!sameProject(previousProject, project)) {
+    if (options.forceReload || !sameProject(previousProject, project)) {
       state.aiConfigDraft = null;
       state.aiConfigDrafts = null;
       state.aiTestResult = null;
@@ -4491,6 +4519,7 @@ async function handleAppClick(event) {
   if (requestedAction === 'open-account') {
     state.membershipTab = 'account';
     state.membershipModalOpen = true;
+    void window.directorApi.accountSyncLease?.('panel').catch(() => {});
     await refreshMembership({ loadTemplates: false });
     await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
     renderMembershipModal();
@@ -4512,6 +4541,7 @@ async function handleAppClick(event) {
   if (requestedAction === 'membership-tab') {
     state.membershipTab = ['account', 'activate', 'preferences', 'issuer'].includes(button.dataset.tab) ? button.dataset.tab : 'account';
     if (state.membershipTab === 'account') {
+      void window.directorApi.accountSyncLease?.('panel').catch(() => {});
       await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
     }
     renderMembershipModal();
@@ -5036,7 +5066,24 @@ async function handleAppClick(event) {
     return openFolderDocument('source', button.dataset.sourcePath);
   }
   if (action === 'save-document') return saveFolderDocument(button.dataset.kind);
-  if (action === 'retry-project-sync') return window.directorApi.flushProjectWrites(state.project.projectPath);
+  if (action === 'retry-project-sync') return saveProject({ renderAfter: false }).then(() => showToast('项目资料已同步。'));
+  if (action === 'export-project-draft') {
+    if (await window.directorApi.exportProjectDraft(state.project)) showToast('本机项目草稿已导出。');
+    return;
+  }
+  if (action === 'reload-shared-project') {
+    if (dirtyDocumentKinds().length || state.savingDocuments.size) return showToast('请先保存正文，再读取共享版项目资料。');
+    if (!await window.directorConfirm('先导出本机草稿，再用共享版项目资料刷新当前窗口。是否继续？')) return;
+    if (dirtyDocumentKinds().length || state.savingDocuments.size) return showToast('请先保存正文，再读取共享版项目资料。');
+    const previous = state.project;
+    const revision = state.changeRevision;
+    const shared = await window.directorApi.reloadSharedProject(previous);
+    if (!shared || previous !== state.project || revision !== state.changeRevision) return;
+    state.projectSync.delete(projectPathKey(shared.projectPath));
+    state.projects = state.projects.map(item => item.id === shared.id ? shared : item);
+    if (await switchProject(shared, { view: state.view, forceReload: true })) showToast('本机草稿已导出，当前已读取共享版。');
+    return;
+  }
   if (action === 'export-document-word') {
     const kind = button.dataset.kind;
     button.disabled = true;
@@ -5216,6 +5263,7 @@ window.addEventListener('beforeunload', event => {
       if ((state.projectSync.get(key)?.revision || 0) > event.revision) return;
       state.projectSync.set(key, event);
       updateSaveIndicators();
+      if (event.status === 'error' && key === projectPathKey(state.project?.projectPath)) showToast(event.error);
     });
     window.directorApi.onProjectNotice?.(notice => {
       if (notice?.message) showToast(notice.message);
@@ -5237,6 +5285,39 @@ window.addEventListener('beforeunload', event => {
       render();
       if (state.membershipModalOpen) renderMembershipModal();
     });
+    window.directorApi.onAccountLeaseUpdated?.(async ({ status, membership }) => {
+      const editChanged = membership?.canEdit !== state.membership?.canEdit;
+      const templatesChanged = membership?.canUseBuiltinTemplates !== state.membership?.canUseBuiltinTemplates;
+      state.account = status;
+      state.membership = membership;
+      const loginChanged = accountUI?.applyLeaseUpdate(status);
+      const editing = compositionActive || document.activeElement?.matches('input,textarea,select');
+      if (editChanged && !editing) render();
+      else {
+        const hub = document.querySelector('.account-hub-btn');
+        if (hub) {
+          hub.classList.toggle('is-signed-in', status.authenticated);
+          hub.classList.toggle('active', Boolean(membership?.canEdit));
+          hub.classList.toggle('expired', !membership?.canEdit);
+          hub.querySelector('.account-hub-plan').textContent = membershipStatusText();
+          hub.querySelector('.account-hub-name').textContent = status.displayName || status.accountLabel || '账号';
+          hub.title = membershipStatusText();
+        }
+        const identityBanner = modalRoot.querySelector('.membership-current');
+        if (identityBanner && membership) {
+          identityBanner.classList.toggle('active', Boolean(membership.active));
+          identityBanner.classList.toggle('expired', !membership.active);
+          identityBanner.querySelector('strong').textContent = membership.planLabel;
+          identityBanner.querySelector('small').textContent = membershipValidityText(membership);
+          identityBanner.querySelector('.membership-state').textContent = membership.canEdit ? '可编辑' : '只读';
+        }
+        if (state.membershipModalOpen && (loginChanged || (state.membershipTab !== 'account' && !editing))) renderMembershipModal();
+      }
+      if (templatesChanged) {
+        state.builtinTemplates = membershipCanUseBuiltinTemplates() ? await window.directorApi.builtinTemplates().catch(() => []) : [];
+      }
+    });
+    window.addEventListener('online', () => { void window.directorApi.accountSyncLease?.('online').catch(() => {}); });
     const runtime = await window.directorApi.runtimeInfo?.();
     window.directorRuntimeInfo = runtime;
     if (runtime?.compatGpu) {

@@ -7,7 +7,7 @@ const episodeSlots = require('./episode-slots');
 const { createReadOnlyProjectAgent } = require('./project-agent');
 const { builtinTemplateById, readBuiltinTemplate } = require('./template-library');
 const { runPairPipeline } = require('./pair-pipeline');
-const { getTierPolicy, recordAiUsage } = require('./ai-agent-engine');
+const { getTierPolicy, formatMarkdownContext, recordAiUsage } = require('./ai-agent-engine');
 const { writeFileAtomically } = require('./atomic-fs');
 
 const INPUT_FOLDER = { script: '00 小说原文', shotlist: '03 剧本', pair: '03 剧本', storyboard: '04 分镜' };
@@ -57,6 +57,9 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     const config = aiCore.normalizeRunnerConfig({ aiRunner: { ...(project.aiRunner || {}), ...override } });
     const problems = aiCore.configProblems(config);
     if (problems.length) throw new Error(problems.join(' '));
+    const policy = getTierPolicy(config.aiTier);
+    config.maxAttempts = Math.min(config.maxAttempts, policy.maxAttempts);
+    config.maxContextChars = Math.min(config.maxContextChars, policy.maxContextChars);
     return config;
   }
 
@@ -320,25 +323,37 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
 
   async function completeWithContext(project, { kind, episodeNumber, config, messages,
     alreadyReadFiles = [], signal, onDelta = () => {}, onEvent: completionEvent = () => {}, completion = {} }) {
-    const startedAt = Date.now();
+    const policy = getTierPolicy(config.aiTier);
     const agent = createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocument, signal });
     const context = await agent.prepareContext({ alreadyReadFiles, onEvent: completionEvent, signal });
     if (signal?.aborted) throw new aiCore.ApiError('本次任务已取消。');
     const preparedMessages = messages.map((message) => ({ ...message }));
     const lastUser = preparedMessages.findLast((message) => message.role === 'user');
     const boundary = `【只读核对资料范围】\n当前只生产第${episodeSlots.label(project, episodeNumber)}集。本集固定输入是事实边界；相邻集只核对人物、时间、地点和衔接，不把相邻集事件或对白写进本集。程序已实际读取：${context.filesRead.join('、') || '暂无文件'}。`;
-    const contextText = [boundary, context.content,
-      context.missing.length ? `【暂无资料】${context.missing.join('；')}。不要编造缺失材料。` : '',
-      context.warnings.length ? `【读取提示】${context.warnings.join('；')}` : ''].filter(Boolean).join('\n\n');
-    if (lastUser) lastUser.content = `${lastUser.content || ''}\n\n${contextText}`;
-    else preparedMessages.push({ role: 'user', content: contextText });
-    const readingInstruction = `【只读智能核对与自检工作流】
+    const readingInstruction = policy.enableTools ? `【只读智能核对与自检工作流】
 程序已按本集范围实际读取必要输入、可确定的前后集当前稿、项目记忆、资产规范摘要和用户启用的相关参照。先充分理解这些已提供资料；不要为了重复读取而重发同一文件。
 如有明确且尚未读取的相关线索，可调用只读工具（search_project_text / read_file_slice / get_episode_assets / read_project_file）继续核对；也可在定稿前调用 verify_draft 做本地结构/时长/素材自检。已标出歧义的候选不得自行混用，用户选择的要求文件保持原样。本集小说原文或剧本是事实边界，相邻集只能用作连续性参考。
-资料足够后调用 finish_reading 结束读取；随后充分思考、生成唯一成品并检查内容和逻辑，不要反复重做完整正文。`;
+资料足够后调用 finish_reading 结束读取；随后充分思考、生成唯一成品并检查内容和逻辑，不要反复重做完整正文。`
+      : '按本集固定输入与已提供的核对资料直接完成本集，交付一份成品。相邻集仅用于核对衔接。';
     const system = preparedMessages.find((message) => message.role === 'system');
     if (system) system.content = `${system.content || ''}\n\n${readingInstruction}`;
     else preparedMessages.unshift({ role: 'system', content: readingInstruction });
+    const reserve = policy.enableTools ? 8192 : 512;
+    const available = config.maxContextChars - aiCore.requestContextLength(preparedMessages) - reserve;
+    const contextText = formatMarkdownContext([
+      { title: '只读核对边界', content: boundary, required: true },
+      { title: '读取提示', content: [...context.missing, ...context.warnings].join('；'), required: true },
+      { title: '本集与相邻资料', content: context.content }
+    ], { maxChars: Math.max(0, available - 64) });
+    if (lastUser && contextText) lastUser.content = `${lastUser.content || ''}\n\n${contextText}`;
+    else if (contextText) preparedMessages.push({ role: 'user', content: contextText });
+    const direct = () => aiCore.chatCompletion(config, directCompletionMessages(preparedMessages, completion),
+      finalRequest(completion, signal, onDelta, completionEvent, config));
+    if (!policy.enableTools || available <= 0) {
+      const result = await direct();
+      result.agent = { enabled: false, prepared: true, staged: false, filesRead: context.filesRead, toolCalls: 0 };
+      return result;
+    }
     const isLikelyDeliverable = (text) => {
       const body = String(text || '').trim();
       if (body.length < 280) return false;
@@ -352,6 +367,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
       result = await aiCore.runToolAgent({
         ...completion,
         config, messages: preparedMessages, tools: agent.tools, executeTool: agent.executeTool,
+        maxReadingTurns: policy.maxReadingTurns, maxToolCalls: policy.maxToolCalls, maxContextChars: config.maxContextChars,
         finishToolName: 'finish_reading',
         acceptDirectDeliverable: true,
         isDeliverable: isLikelyDeliverable,
@@ -373,25 +389,65 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
       const fallbackMessages = preparedMessages.map((message) => ({ ...message }));
       const fallbackUser = fallbackMessages.findLast((message) => message.role === 'user');
       fallbackUser.content += '\n\n【读取已完成，直接生成】本接口不支持工具调用，但程序已经实际读取并提供上述关联材料。现在根据原始用户要求充分思考，完成本集唯一成品并检验内容和逻辑，最后直接输出成品正文。不要输出读取摘要，不要请求工具，也不要补写相邻集事件。';
-      result = await aiCore.chatCompletion(config, fallbackMessages, { ...finalRequest(completion, signal, onDelta, completionEvent),
+      result = await aiCore.chatCompletion(config, fallbackMessages, { ...finalRequest(completion, signal, onDelta, completionEvent, config),
         stopMarker: '<<<AIGC_FINAL_DONE>>>' });
       result.agent = { enabled: true, prepared: true, staged: false, toolUnsupported: true, filesRead: context.filesRead, toolCalls: 0 };
     }
     result.agent = { ...(result.agent || {}), prepared: true, preparedChars: context.chars,
       filesRead: [...new Set([...context.filesRead, ...(result.agent?.filesRead || [])])],
       missing: context.missing, warnings: context.warnings };
-    void recordAiUsage(project, {
-      task: kind, tier: config.aiTier || 'deep', episode: episodeNumber,
-      provider: config.provider, requestedModel: config.model, servedModel: result.responseModel || config.model,
-      requestedEffort: completion.finalReasoningEffort || '', actualEffort: result.actualEffort || '',
-      usage: result.usage, ms: Date.now() - startedAt, toolCalls: result.agent?.toolCalls || 0, ok: true
-    });
     return result;
   }
 
-  function finalRequest(completion, signal, onDelta, onEvent) {
-    return { signal, onDelta, onEvent, requestStage: 'final', stopMarker: completion.stopMarker,
-      magpieCatalog: completion.magpieCatalog, reasoningEffort: completion.finalReasoningEffort };
+  function finalRequest(completion, signal, onDelta, onEvent, config) {
+    return { signal, onDelta: onDelta || (completion.stopMarker ? () => {} : undefined),
+      onEvent, requestStage: 'final', stopMarker: completion.stopMarker,
+      magpieCatalog: completion.magpieCatalog, reasoningEffort: completion.finalReasoningEffort,
+      maxContextChars: config.maxContextChars };
+  }
+
+  async function completeProjectRequest(project, { smartRead, repaired = false, ...input }) {
+    const { config, completion, messages, signal, onDelta, kind, episodeNumber } = input;
+    const startedAt = Date.now();
+    const requests = new Map();
+    const responses = [];
+    const onEvent = event => {
+      if (event.type === 'thinking-request') requests.set(event.requestId, event);
+      if (event.type === 'thinking-result') responses.push(event);
+      input.onEvent?.(event);
+    };
+    let result;
+    try {
+      result = smartRead && !repaired
+        ? await completeWithContext(project, { ...input, onEvent })
+        : await aiCore.chatCompletion(config, directCompletionMessages(messages, completion), finalRequest(completion, signal, onDelta, onEvent, config));
+      return result;
+    } finally {
+      if (requests.size) {
+        const last = responses.at(-1);
+        const request = requests.get(last?.requestId) || [...requests.values()].at(-1);
+        const totalOf = field => responses.length && responses.every(row => Number.isFinite(row[field]))
+          ? responses.reduce((total, row) => total + row[field], 0) : null;
+        await recordAiUsage(project, {
+          task: kind, tier: config.aiTier, episode: episodeNumber, provider: config.provider,
+          requestedModel: config.model, servedModel: last?.report?.model || last?.responseModel || last?.gatewayModel,
+          requestedEffort: request?.effort, actualEffort: last?.actualEffort,
+          usage: result?.usage, totalTokens: totalOf('totalTokens'), reasoningTokens: totalOf('reasoningTokens'),
+          ms: Date.now() - startedAt, toolCalls: result?.agent?.toolCalls || 0, repaired, ok: Boolean(result)
+        });
+      }
+    }
+  }
+
+  async function repairProjectCompletion(project, { kind, episodeNumber, messages, content, problems, config, signal, onEvent, completion }) {
+    const repairMessages = [
+      ...messages,
+      { role: 'assistant', content },
+      { role: 'user', content: `上稿未通过本地结构校验。\n${problems.join('\n')}\n请基于原始输入修正这些问题，保留正确情节和台词，输出一份完整的修订成品。` }
+    ];
+    const result = await completeProjectRequest(project, { kind, episodeNumber, config,
+      messages: repairMessages, signal, onEvent, repaired: true, completion });
+    return { content: aiCore.normalizeReply(result.content), result };
   }
 
   async function previewScript(project, episodeNumber, { manualInstruction = '', signal, onDelta = () => {}, onEvent = () => {}, magpieEffort } = {}) {
@@ -403,10 +459,8 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
       { role: 'system', content: parts.system },
       { role: 'user', content: scriptUserText(parts, manualInstruction) }
     ];
-    const result = config.smartRead
-      ? await completeWithContext(project, { kind: 'script', episodeNumber: number, config, messages,
-        alreadyReadFiles: parts.readDocuments, signal, onDelta, onEvent, completion: complete })
-      : await aiCore.chatCompletion(config, directCompletionMessages(messages, complete), finalRequest(complete, signal, onDelta, onEvent));
+    const result = await completeProjectRequest(project, { kind: 'script', episodeNumber: number, config, messages,
+      alreadyReadFiles: parts.readDocuments, signal, onDelta, onEvent, completion: complete, smartRead: config.smartRead });
     const content = aiCore.stampGenerationModel(aiCore.normalizeReply(result.content), result.responseModel || config.model, 'script');
     const validation = aiCore.validateStructure('script', content, { checks: project.validationChecks });
     return { ...result, content: validation.normalizedContent ?? content, validation };
@@ -418,7 +472,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
   }
 
   function directCompletionMessages(messages, completion) {
-    if (!completion.stopMarker) return messages;
+    if (!completion.stopMarker || String(messages.at(-1)?.content || '').includes(completion.stopMarker)) return messages;
     return [...messages.slice(0, -1), { ...messages.at(-1),
       content: `${messages.at(-1).content}\n\n成品完整结束后，在末尾单独输出 ${completion.stopMarker}，随后结束回复。` }];
   }
@@ -445,17 +499,23 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
         ? aiCore.scriptCompletionOptions(config, kind)
         : aiCore.completionOptionsForTask(config, kind || 'script');
       const notify = event => onEvent({ ...event, kind, episodeNumber: Number(project.currentEpisode) });
-      const result = smartReadEnabled
-        ? await completeWithContext(project, { kind, episodeNumber: Number(project.currentEpisode), config, messages, alreadyReadFiles,
-          signal: controller.signal, onEvent: notify, completion })
-        : await aiCore.chatCompletion(config, directCompletionMessages(messages, completion),
-          finalRequest(completion, controller.signal, completion.stopMarker ? () => {} : undefined, notify));
+      const result = await completeProjectRequest(project, { kind, episodeNumber: Number(project.currentEpisode), config,
+        messages, alreadyReadFiles, signal: controller.signal, onEvent: notify, completion, smartRead: smartReadEnabled });
       let content = aiCore.normalizeReply(result.content);
       if (kind) {
-        const verdict = aiCore.validateStructure(kind, content, {
+        const groupOptions = {
           checks: project.validationChecks,
           groupMaxSeconds: String(project.workflowTemplates?.promptMode) === '15' ? 15 : 30
-        });
+        };
+        let verdict = aiCore.validateStructure(kind, content, groupOptions);
+        const { maxRepairPasses } = getTierPolicy(config.aiTier);
+        for (let pass = 1; !verdict.ok && pass <= maxRepairPasses; pass += 1) {
+          notify({ type: 'repair-start', problems: verdict.problems, pass });
+          const repaired = await repairProjectCompletion(project, { kind, episodeNumber: Number(project.currentEpisode),
+            messages, content, problems: verdict.problems, config, signal: controller.signal, onEvent: notify, completion });
+          content = repaired.content;
+          verdict = aiCore.validateStructure(kind, content, groupOptions);
+        }
         if (!verdict.ok) throw new Error(`输出未通过结构校验，没有写入文件：${verdict.problems.join(' ')}`);
         content = verdict.normalizedContent ?? content;
       }
@@ -556,7 +616,8 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
         const result = await runPairPipeline({ project, episodes, config, signal: controller.signal,
           fresh: payload.fresh, range: { start, end }, checkpointPath, emit,
           readTextDocument,
-          options: { checks: project.validationChecks, groupMaxSeconds: String(project.workflowTemplates?.promptMode) === '15' ? 15 : 30 },
+          options: { checks: project.validationChecks, groupMaxSeconds: String(project.workflowTemplates?.promptMode) === '15' ? 15 : 30,
+            maxRepairPasses: tierPolicy.maxRepairPasses },
           buildStage: async (episodeNumber, stage, shotlist) => {
             const script = await episodeInput(project, 'shotlist', episodeNumber);
             const requirements = await taskRequirements(project, stage);
@@ -591,15 +652,9 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
           },
           complete: ({ stage, episodeNumber, messages, input, isRepair, signal, onDelta, onEvent: completionEvent }) => {
             const stageCompletion = aiCore.completionOptionsForTask(config, stage);
-            // Repair retries must NEVER re-enter completeWithContext() (which would duplicate prepareContext & tools).
-            if (smartReadEnabled && !isRepair) {
-              return completeWithContext(input.project, { kind: stage, episodeNumber, config, messages,
-                alreadyReadFiles: input.readDocuments, signal, onDelta, onEvent: completionEvent, completion: stageCompletion });
-            }
-            return aiCore.chatCompletion(config, messages, {
-              ...finalRequest(stageCompletion, signal, onDelta, completionEvent),
-              stopMarker: '<<<AIGC_FINAL_DONE>>>'
-            });
+            return completeProjectRequest(input.project, { kind: stage, episodeNumber, config, messages,
+              alreadyReadFiles: input.readDocuments, signal, onDelta, onEvent: completionEvent, completion: stageCompletion,
+              smartRead: smartReadEnabled, repaired: isRepair });
           },
           archive: (stage, episodeNumber, content) => archive(project, stage, episodeNumber, content)
         });
@@ -617,23 +672,14 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
         },
         prepareContent: async (content, meta) => aiCore.stampGenerationModel(
           content, meta.result?.responseModel || config.model, kind),
-        complete: ({ config: turnConfig, messages, episodeNumber, signal, onDelta, onEvent: completionEvent }) => smartReadEnabled
-          ? completeWithContext(project, { kind, episodeNumber, config: turnConfig, messages,
+        complete: ({ config: turnConfig, messages, episodeNumber, signal, onDelta, onEvent: completionEvent }) =>
+          completeProjectRequest(project, { kind, episodeNumber, config: turnConfig, messages,
             alreadyReadFiles: previewByEpisode.get(episodeNumber)?.readDocuments || [],
-            signal, onDelta, onEvent: completionEvent, completion })
-          : aiCore.chatCompletion(turnConfig, directCompletionMessages(messages, completion), finalRequest(completion, signal, onDelta, completionEvent)),
-        repairContent: tierPolicy.maxRepairPasses > 0 ? async ({ content: badContent, problems, messages: baseMessages, episodeNumber, signal, onDelta, onEvent: repairEvent }) => {
-          const repairMessages = [
-            ...baseMessages,
-            { role: 'assistant', content: badContent },
-            { role: 'user', content: `上稿未通过本地结构/规范校验，明确问题如下：${problems.join('；')}。请基于原始输入仅修正上述问题，完整保留正确情节、台词与结构，直接输出修订后的唯一完整成品正文，并在末尾输出 <<<AIGC_FINAL_DONE>>>。` }
-          ];
-          const repaired = await aiCore.chatCompletion(config, repairMessages, {
-            ...finalRequest(completion, signal, onDelta, repairEvent),
-            stopMarker: '<<<AIGC_FINAL_DONE>>>'
-          });
-          return aiCore.stampGenerationModel(aiCore.normalizeReply(repaired.content), repaired.responseModel || config.model, kind);
-        } : undefined,
+            signal, onDelta, onEvent: completionEvent, completion, smartRead: smartReadEnabled }),
+        maxRepairPasses: tierPolicy.maxRepairPasses,
+        repairContent: ({ content, verdict, messages, episodeNumber, signal, onEvent: repairEvent }) =>
+          repairProjectCompletion(project, { kind, episodeNumber, messages, content, problems: verdict.problems,
+            config, signal, onEvent: repairEvent, completion }),
         save: async (episodeNumber, content) => {
           const result = await archive(project, kind, episodeNumber, content);
           emit({ type: 'saved', kind, episodeNumber, outputPath: result.outputPath });
