@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="导演台剧场是短剧与 AI 漫剧的 Windows 制作工作台。按集管理大纲、剧本、分镜和提示词，给样片截图记意见，导出待整改清单。">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="导演台剧场｜短剧与 AI 漫剧制作工作台">
+  <meta property="og:description" content="用《雨停前的来信》第 8 集演示改稿、拆镜、审片和交付。官网提供实机演示、Windows 版下载与统一账号中心。">
+  <meta property="og:image" content="https://shanxixi0329-dev.github.io/DirectorTheater/assets/poster.jpg">
+  <meta property="og:url" content="https://shanxixi0329-dev.github.io/DirectorTheater/">
+  <title>导演台剧场官网｜短剧与 AI 漫剧制作工作台</title>
+  <link rel="canonical" href="https://shanxixi0329-dev.github.io/DirectorTheater/">
+  <link rel="icon" href="assets/mark.png" type="image/png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="config.js"></script>
+  <script src="portal-common.js"></script>
+  <script src="site.js"></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="34" height="34" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="primary-nav" aria-label="官网主导航">
+        <a href="./index.html" aria-current="page">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html">会员与下载</a>
+      </nav>
+      <div class="header-actions">
+        <a class="header-link" href="https://github.com/shanxixi0329-dev/DirectorTheater" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题"></button>
+        <a class="btn btn-primary btn-sm" id="nav-auth-btn" href="./auth.html">登录 / 注册</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="home-main">
+    <section class="shell hero-grid" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>短剧与 AI 漫剧桌面制作工作台</p>
+        <h1 class="hero-title" id="hero-title">从改稿到审片，<br><em>专注这一集。</em></h1>
+        <p class="hero-lead">选中一集，同屏切换大纲、剧本、分镜与视频提示词。样片回传后一键截图记秒点，复审时点一下直接跳回原帧。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="./pricing.html#download"><span aria-hidden="true">↓</span> 下载 Windows 版</a>
+          <a class="btn btn-secondary" href="./workflow.html#demo"><span aria-hidden="true">▶</span> 看 29 秒实机演示</a>
+        </div>
+        <div class="hero-specs">
+          <span>Windows x64</span>
+          <span>7 天免费编辑试用</span>
+          <span>本地文件零上传</span>
+        </div>
+      </div>
+
+      <figure class="studio-frame">
+        <div class="frame-bar">
+          <span class="frame-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="frame-title">导演台剧场 / 制作总览</span>
+          <a class="frame-open" href="assets/workspace-overview.png" target="_blank" rel="noopener">原图 ↗</a>
+        </div>
+        <a class="frame-media" href="assets/workspace-overview.png" target="_blank" rel="noopener" aria-label="在新窗口查看完整制作总览截图">
+          <img src="assets/workspace-overview.png" width="1440" height="960" alt="导演台剧场制作总览实机界面，第 8 集已自动关联大纲、剧本、分镜与视频提示词" fetchpriority="high">
+        </a>
+        <figcaption class="frame-caption">
+          <span>实机界面截图 · 明亮 / 黑色 / 莫兰迪三套护眼主题</span>
+          <strong>《雨停前的来信》· 第 8 集</strong>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="shell" aria-label="三大独立功能入口">
+      <div class="page-dock">
+        <a class="dock-item" href="./workflow.html">
+          <div class="dock-head">
+            <span class="dock-num">01 / 功能与演示</span>
+            <span class="dock-arrow" aria-hidden="true">→</span>
+          </div>
+          <strong>29 秒宣传片与四步工作流实拍</strong>
+          <p>跟着《雨停前的来信》第 8 集，切开看改剧本、拆分镜、样片截图审片与多窗口对照。</p>
+        </a>
+        <a class="dock-item" href="./pricing.html">
+          <div class="dock-head">
+            <span class="dock-num">02 / 会员与下载</span>
+            <span class="dock-arrow" aria-hidden="true">→</span>
+          </div>
+          <strong>四档方案对比与 Windows 安装包</strong>
+          <p>对比免费试用、Plus、Pro 与永久会员设备配额，获取最新版安装包并查阅常见问题。</p>
+        </a>
+        <a class="dock-item" id="dock-account-card" href="./auth.html?mode=register">
+          <div class="dock-head">
+            <span class="dock-num">03 / 统一账号中心</span>
+            <span class="dock-arrow" aria-hidden="true">→</span>
+          </div>
+          <strong id="dock-account-title">邮箱注册、兑换码与设备管理</strong>
+          <p>一个邮箱账号互通官网与桌面端，支持 14 天离线宽限租约与在线解绑旧电脑。</p>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="28" height="28" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small id="footer-sub">DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="footer-nav" aria-label="页脚链接">
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html">会员与下载</a>
+        <a href="./account.html">个人中心</a>
+        <a href="./admin.html">运营后台</a>
+        <a href="./terms.html">用户协议</a>
+        <a href="./privacy.html">隐私政策</a>
+        <a href="https://github.com/shanxixi0329-dev/DirectorTheater" target="_blank" rel="noopener noreferrer">GitHub 源码</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+  (() => {
+    const P = window.DTPortal;
+    if (!P) return;
+    const apiBase = P.resolveApiBase();
+    if (P.getSession().token) {
+      const card = document.getElementById('dock-account-card');
+      const title = document.getElementById('dock-account-title');
+      if (card) card.href = './account.html';
+      if (title) title.textContent = '进入我的个人中心与设备管理';
+    }
+    if (apiBase) {
+      fetch(apiBase + '/v1/public/site-config').then(r => r.ok ? r.json() : null).then(sc => {
+        if (sc?.icpNumber) document.getElementById('footer-sub').textContent = 'DIRECTOR THEATER · ' + sc.icpNumber;
+      }).catch(() => {});
+    }
+  })();
+  </script>
+</body>
+</html>
