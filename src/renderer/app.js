@@ -1604,7 +1604,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.17')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.18')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
