@@ -2,12 +2,48 @@
 
 const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
-const { spawn } = require('node:child_process');
+const http = require('node:http');
+const https = require('node:https');
+const { spawn, execFile } = require('node:child_process');
 const { randomUUID, randomBytes } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 const { decisionCard } = require('./project-screening-summary');
 const { formatReportPreview } = require('./project-screening-report');
+
+// Use Node http/https directly so local Magpie (127.0.0.1:3425) is never broken by Windows system proxies.
+function nodeFetchJson(urlString, { headers = {}, timeoutMs = 8000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try { parsed = new URL(urlString); } catch { return reject(new Error('Invalid URL')); }
+    const transport = parsed.protocol === 'https:' ? https : http;
+    let settled = false;
+    const done = (err, val) => { if (settled) return; settled = true; clearTimeout(timer); if (err) reject(err); else resolve(val); };
+    const req = transport.get({
+      protocol: parsed.protocol,
+      hostname: parsed.hostname,
+      port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+      path: parsed.pathname + parsed.search,
+      headers
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        res.resume();
+        return done(new Error('Redirect rejected'));
+      }
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { if (body.length < 4 * 1024 * 1024) body += chunk; });
+      res.on('end', () => done(null, {
+        ok: res.statusCode >= 200 && res.statusCode < 300,
+        status: res.statusCode,
+        async json() { return JSON.parse(body); }
+      }));
+      res.on('error', err => done(err));
+    });
+    req.on('error', err => done(err));
+    const timer = setTimeout(() => { req.destroy(); done(new Error('Timeout')); }, timeoutMs);
+  });
+}
 
 const reportScheme = 'director-screening';
 const manuscriptExtensions = new Set(['.txt', '.docx', '.md', '.markdown']);
@@ -71,7 +107,8 @@ function rulesOf(value) {
 }
 
 function createProjectScreening({ runtimeDirectory, userData, readDocument, writeAtomic, openPath,
-  onChanged = () => {}, spawnWorker = spawn, fetchModels = (...args) => fetch(...args) }) {
+  encodeSecret = null, decodeSecret = null,
+  onChanged = () => {}, spawnWorker = spawn, fetchModels = (url, opts) => nodeFetchJson(url, opts) }) {
   const executable = path.join(runtimeDirectory, 'screening-engine.exe');
   const localRoot = () => path.join(userData(), 'project-screening');
   const localRuns = () => path.join(localRoot(), '批次');
@@ -114,7 +151,11 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
   async function options() {
     const saved = await json(path.join(localRoot(), 'options.json'));
     if (saved?.baseUrl && typeof saved.model === 'string') {
-      try { return cleanOptions(saved); } catch { /* Read the bundled defaults below. */ }
+      try {
+        const cleaned = cleanOptions(saved);
+        const savedKey = saved.apiKeyEnc && typeof decodeSecret === 'function' ? decodeSecret(saved.apiKeyEnc) : '';
+        return { ...cleaned, hasSavedApiKey: Boolean(savedKey) };
+      } catch { /* Read the bundled defaults below. */ }
     }
     const legacy = await json(path.join(runtimeDirectory, 'app_settings.json'));
     const preset = String(legacy?.endpoint || '');
@@ -122,7 +163,18 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
       : preset.includes('豆包') || preset.includes('火山') ? 'https://ark.cn-beijing.volces.com/api/v3'
       : preset.includes('通义') || preset.includes('百炼') ? 'https://dashscope.aliyuncs.com/compatible-mode/v1'
       : preset.includes('://') ? endpointOf(preset) : 'http://127.0.0.1:3425/v1';
-    return { baseUrl, model: String(legacy?.model || 'auto/gpt-6.2-sol'), adapt: true };
+    return { baseUrl, model: String(legacy?.model || 'auto/gpt-6.2-sol'), adapt: true, hasSavedApiKey: false };
+  }
+
+  async function resolveApiKey(optionsForRun, suppliedKey) {
+    const direct = String(suppliedKey || '').trim();
+    if (direct) return direct;
+    const saved = await json(path.join(localRoot(), 'options.json'));
+    if (saved?.apiKeyEnc && typeof decodeSecret === 'function') {
+      const decoded = String(decodeSecret(saved.apiKeyEnc) || '').trim();
+      if (decoded) return decoded;
+    }
+    return requestKey(optionsForRun, '');
   }
 
   async function getRules() {
@@ -138,8 +190,9 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
 
   async function models(input) {
     const config = cleanOptions(input);
+    const key = await resolveApiKey(config, input.apiKey);
     const response = await fetchModels(config.baseUrl + '/models', {
-      headers: { Authorization: 'Bearer ' + requestKey(config, input.apiKey), Accept: 'application/json' },
+      headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' },
       signal: AbortSignal.timeout(8000), redirect: 'error'
     }).catch(() => { throw new Error('无法连接模型接口。请检查地址，或直接填写模型名。'); });
     if (!response.ok) throw new Error('读取模型列表失败（HTTP ' + response.status + '）。请核对接口与 Key，或直接填写模型名。');
@@ -248,10 +301,17 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
   }
 
   async function runWorker(job, manifest, apiKey) {
+    const logPath = path.join(job.directory, 'progress.log');
     job.child = spawnWorker(executable, ['--director-theater-worker', manifest], {
-      cwd: runtimeDirectory, windowsHide: true, stdio: 'ignore',
+      cwd: runtimeDirectory, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
       env: { ...process.env, DIRECTOR_SCREENING_API_KEY: apiKey, DIRECTOR_SCREENING_PARENT_PID: String(process.pid) }
     });
+    if (job.child.stderr) {
+      job.child.stderr.on('data', chunk => {
+        const text = String(chunk || '').replaceAll(apiKey, '[API Key]');
+        if (text.trim()) void fs.appendFile(logPath, text, 'utf8').catch(() => {});
+      });
+    }
     return new Promise((resolve, reject) => {
       job.child.once('error', reject);
       job.child.once('close', resolve);
@@ -269,7 +329,11 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
       if (!job.cancelled) {
         const rules = await getRules();
         await writeAtomic(path.join(job.directory, 'redlines.json'), JSON.stringify(rules, null, 2), 'utf8');
-        await writeAtomic(path.join(localRoot(), 'options.json'), JSON.stringify(optionsForRun, null, 2), 'utf8');
+        const persistedOptions = { ...optionsForRun };
+        if (apiKey && apiKey !== 'director-theater-local' && typeof encodeSecret === 'function') {
+          persistedOptions.apiKeyEnc = encodeSecret(apiKey);
+        }
+        await writeAtomic(path.join(localRoot(), 'options.json'), JSON.stringify(persistedOptions, null, 2), 'utf8');
       }
       if (job.cancelled) {
         await recordResult('cancelled');
@@ -297,7 +361,7 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
     if (!source || source.kind === 'sheet') throw new Error('请先选择待审来稿。');
     if (input.sheetId && sheet?.kind !== 'sheet') throw new Error('请重新选择红果数据表。');
     const optionsForRun = cleanOptions(input);
-    const apiKey = requestKey(optionsForRun, input.apiKey);
+    const apiKey = await resolveApiKey(optionsForRun, input.apiKey);
     if (!optionsForRun.model) throw new Error('请先填写模型名。');
     const now = new Date();
     const id = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-') + '-' + randomBytes(6).toString('hex');
@@ -329,7 +393,21 @@ function createProjectScreening({ runtimeDirectory, userData, readDocument, writ
     const job = active;
     if (!job || (id && job.id !== id)) return false;
     job.cancelled = true;
-    if (job.child) await fs.writeFile(path.join(job.directory, 'cancel'), '');
+    if (job.child) {
+      await fs.writeFile(path.join(job.directory, 'cancel'), '').catch(() => {});
+      // Schedule a hard-kill fallback if the PyInstaller worker hangs before/inside native code.
+      const pid = job.child.pid;
+      const forceKillTimer = setTimeout(() => {
+        if (active === job && job.child && !job.child.killed && job.child.exitCode === null) {
+          if (process.platform === 'win32' && pid) {
+            execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+          } else {
+            try { job.child.kill('SIGKILL'); } catch {}
+          }
+        }
+      }, 3000);
+      forceKillTimer.unref?.();
+    }
     onChanged();
     if (wait && job.finished) await Promise.race([job.finished, delay(4000, undefined, { ref: false })]);
     return true;

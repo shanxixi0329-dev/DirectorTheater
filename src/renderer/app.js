@@ -160,6 +160,21 @@ const projectScreeningUI = window.createProjectScreeningUI({
   onCreateProject: (seed, screeningRunId) => createProjectModal(seed, { screeningRunId })
 });
 
+const accountUI = window.createAccountUI?.({
+  api: window.directorApi,
+  escape: value => escapeHTML(value),
+  showToast: message => showToast(message),
+  onUpdated: async (reloadMembership) => {
+    if (reloadMembership) {
+      await refreshMembership();
+      state.membershipModalOpen = true;
+      render();
+    } else if (state.membershipModalOpen) {
+      renderMembershipModal();
+    }
+  }
+});
+
 const reviewUI = window.createReviewUI({ project: () => state.project, view: () => state.view, api: window.directorApi,
   canEdit: () => membershipCanEdit(), render: () => render(), toast: (message) => showToast(message),
   label: (key) => directorEpisodeSlots.label(state.project, key),
@@ -249,7 +264,7 @@ const views = [
   ['html-other', '其他 HTML 资料'],
   ['review', '审片'],
   ['review-notes', '审片意见'],
-  ['rules', '规则与设置']
+  ['rules', '项目规则']
 ];
 
 const documentFormatDefaults = { source: 'txt', outline: 'txt', script: 'txt', shotlist: 'md', storyboard: 'txt' };
@@ -592,12 +607,68 @@ function updateHighlightedEditor(textarea, { committed = false, composing = fals
     return;
   }
   const targets = textarea.dataset.bind === 'storyboard.content' ? storyboardErrorTargets() : textarea.dataset.bind === 'script.content' ? scriptErrorTargets() : null;
-  const sourceKey = `${displayValue}\u0000${targets?.key || ''}`;
+  const targetsKey = targets?.key || '';
+  const sourceKey = `${displayValue}\u0000${targetsKey}`;
   if (layer._sourceText !== sourceKey) {
-    const cacheKey = `${textarea.dataset.bind}\u0000${contentFingerprint([displayValue, targets?.key || ''])}`;
+    const nextLines = displayValue.split(/\r?\n/);
+    const prevLines = Array.isArray(layer._lines) ? layer._lines : null;
+    const canPatchIncrementally = Boolean(
+      prevLines && layer._targetsKey === targetsKey && layer.childElementCount === prevLines.length
+    );
+    if (canPatchIncrementally) {
+      let start = 0;
+      const minLen = Math.min(prevLines.length, nextLines.length);
+      while (start < minLen && prevLines[start] === nextLines[start]) start += 1;
+      let prevEnd = prevLines.length - 1;
+      let nextEnd = nextLines.length - 1;
+      while (prevEnd >= start && nextEnd >= start && prevLines[prevEnd] === nextLines[nextEnd]) {
+        prevEnd -= 1;
+        nextEnd -= 1;
+      }
+      const changedOld = prevEnd - start + 1;
+      const changedNew = nextEnd - start + 1;
+      if (changedOld <= 64 && changedNew <= 64) {
+        const overlap = Math.min(changedOld, changedNew);
+        for (let offset = 0; offset < overlap; offset += 1) {
+          const idx = start + offset;
+          const node = layer.children[idx];
+          if (node) {
+            node.dataset.lineIndex = String(idx);
+            node.innerHTML = highlightLine(nextLines[idx], targets, idx, true);
+          }
+        }
+        if (changedNew > changedOld) {
+          const frag = document.createDocumentFragment();
+          for (let idx = start + overlap; idx <= nextEnd; idx += 1) {
+            const div = document.createElement('div');
+            div.className = 'highlight-line';
+            div.dataset.lineIndex = String(idx);
+            div.innerHTML = highlightLine(nextLines[idx], targets, idx, true);
+            frag.appendChild(div);
+          }
+          const anchor = layer.children[start + overlap] || null;
+          layer.insertBefore(frag, anchor);
+        } else if (changedOld > changedNew) {
+          for (let count = 0; count < changedOld - changedNew; count += 1) {
+            layer.children[start + overlap]?.remove();
+          }
+        }
+        if (changedNew !== changedOld) {
+          for (let idx = nextEnd + 1; idx < layer.children.length; idx += 1) {
+            layer.children[idx].dataset.lineIndex = String(idx);
+          }
+        }
+        layer._lines = nextLines;
+        layer._targetsKey = targetsKey;
+        layer._sourceText = sourceKey;
+        layer.style.transform = `translateY(${-textarea.scrollTop}px)`;
+        return;
+      }
+    }
+    const cacheKey = `${textarea.dataset.bind}\u0000${contentFingerprint([displayValue, targetsKey])}`;
     let markup = highlightMarkupCache.get(cacheKey);
     if (!markup && displayValue.length <= 200000) {
-      markup = displayValue.split(/\r?\n/).map((line, index) => `<div class="highlight-line" data-line-index="${index}">${highlightLine(line, targets, index, true)}</div>`).join('');
+      markup = nextLines.map((line, index) => `<div class="highlight-line" data-line-index="${index}">${highlightLine(line, targets, index, true)}</div>`).join('');
       highlightMarkupCache.set(cacheKey, markup);
       highlightMarkupCacheChars += markup.length;
       while (highlightMarkupCache.size > HIGHLIGHT_CACHE_MAX_ENTRIES || highlightMarkupCacheChars > HIGHLIGHT_CACHE_MAX_CHARS) {
@@ -607,8 +678,10 @@ function updateHighlightedEditor(textarea, { committed = false, composing = fals
         highlightMarkupCache.delete(oldestKey);
       }
     }
-    if (markup == null) markup = displayValue.split(/\r?\n/).map((line, index) => `<div class="highlight-line" data-line-index="${index}">${highlightLine(line, targets, index, true)}</div>`).join('');
+    if (markup == null) markup = nextLines.map((line, index) => `<div class="highlight-line" data-line-index="${index}">${highlightLine(line, targets, index, true)}</div>`).join('');
     layer.innerHTML = markup;
+    layer._lines = nextLines;
+    layer._targetsKey = targetsKey;
     layer._sourceText = sourceKey;
   }
   layer.style.transform = `translateY(${-textarea.scrollTop}px)`;
@@ -1145,11 +1218,14 @@ const membershipCanUseBuiltinTemplates = () => state.membership?.canUseBuiltinTe
 const membershipSafeActions = new Set([
   'screening-show',
   'html-select', 'html-refresh', 'html-reload', 'html-fullscreen', 'html-choose', 'html-files-toggle',
-  'open-membership', 'close-membership', 'membership-activate', 'membership-import',
+  'open-membership', 'open-account', 'close-membership', 'membership-activate', 'membership-import',
   'membership-copy-machine', 'membership-paste-activate', 'membership-remove-license',
   'membership-tab', 'membership-admin-self-activate', 'membership-admin-issue',
   'membership-admin-copy-token', 'membership-admin-save-file', 'membership-admin-open-issuer',
   'membership-issuer-plan', 'membership-issuer-use-self', 'membership-issuer-paste-machine',
+  'account-auth-mode', 'account-fill-local', 'account-save-server', 'account-clear-server', 'account-send-code',
+  'account-register', 'account-login', 'account-reset-password', 'account-redeem', 'account-refresh-lease',
+  'account-refresh-devices', 'account-unbind-device', 'account-logout',
   'set-ui-theme', 'toggle-frog', 'ui-toggle-password',
   'mascot-next-message', 'toggle-script-mode', 'toggle-shotlist-mode', 'toggle-storyboard-mode',
   'open-document-find', 'navigate-document-find', 'locate-document-find', 'close-document-find', 'load-source-file',
@@ -1198,7 +1274,8 @@ function formatMembershipDate(value) {
 function renderMembershipModal() {
   const member = state.membership || {};
   const adminAvailable = Boolean(state.membershipAdmin?.available);
-  const activeTab = adminAvailable && state.membershipTab === 'issuer' ? 'issuer' : 'activate';
+  const allowedTabs = adminAvailable ? ['account', 'activate', 'preferences', 'issuer'] : ['account', 'activate', 'preferences'];
+  const activeTab = allowedTabs.includes(state.membershipTab) ? state.membershipTab : 'account';
   const issuer = state.membershipIssuer || (state.membershipIssuer = { plan: 'lifetime', machineCode: '', memberName: '', months: 1, years: 1, note: '', issued: null });
   const templatesAvailable = member.builtinTemplatesAvailable;
   const plans = [
@@ -1214,10 +1291,53 @@ function renderMembershipModal() {
     ['developer', '开发者', '内部', '永久内部授权'],
     ['admin', '管理员', '内部', '永久管理员授权']
   ];
-  const tabBar = adminAvailable ? `<div class="membership-tabs" role="tablist" aria-label="会员中心模式">
-    <button type="button" class="membership-tab ${activeTab === 'activate' ? 'active' : ''}" data-action="membership-tab" data-tab="activate" role="tab" aria-selected="${activeTab === 'activate'}">会员激活</button>
-    <button type="button" class="membership-tab ${activeTab === 'issuer' ? 'active' : ''}" data-action="membership-tab" data-tab="issuer" role="tab" aria-selected="${activeTab === 'issuer'}">发证小程序（本机管理员）</button>
-  </div>` : '';
+  const navItems = [
+    ['account', '账号与登录', state.account?.authenticated ? '已登录' : ''],
+    ['activate', '会员与授权', member.planLabel || ''],
+    ['preferences', '界面与偏好', state.uiTheme === 'dark' ? '深色' : state.uiTheme === 'morandi' ? '莫兰迪' : '浅色'],
+    ...(adminAvailable ? [['issuer', '发证小程序', '管理员']] : [])
+  ];
+  const sideNav = `<nav class="settings-center-nav" role="tablist" aria-label="账号与设置分区">${navItems.map(([id, label, sub]) => `
+    <button type="button" class="settings-nav-item ${activeTab === id ? 'active' : ''}" data-action="membership-tab" data-tab="${id}" role="tab" aria-selected="${activeTab === id}">
+      <strong>${label}</strong>${sub ? `<span>${escapeHTML(sub)}</span>` : ''}
+    </button>`).join('')}</nav>`;
+  const motionStatus = window.DirectorUIMotion?.status?.() || { preference: 'full', systemReduced: false };
+  const motionLevel = motionStatus.preference || 'full';
+  const motionChoices = [
+    ['full', '完整动效', '完整状态过渡与反馈'],
+    ['reduced', '精简反馈', '仅保留核心状态变化'],
+    ['off', '关闭动效', '静态零动画，低功耗']
+  ];
+  const prefThemes = [
+    ['light', '明亮浅色', '纸感编辑浅色主题'],
+    ['dark', '黑色夜间', '低眩光暗色工作台'],
+    ['morandi', '莫兰迪护眼', '柔和低饱和灰绿护眼']
+  ];
+  const preferencesView = `<div class="settings-preferences-pane">
+    <section class="settings-pref-card">
+      <div class="settings-pref-head"><strong>外观主题</strong><small>切换后立即在全部窗口生效</small></div>
+      <div class="pref-theme-grid" role="group" aria-label="界面主题">${prefThemes.map(([id, title, note]) => `
+        <button type="button" class="pref-theme-option ${state.uiTheme === id ? 'active' : ''}" data-action="set-ui-theme" data-theme="${id}" aria-pressed="${state.uiTheme === id}">
+          <span class="theme-swatch ${id}" aria-hidden="true"></span>
+          <span><strong>${title}</strong><small>${note}</small></span>
+        </button>`).join('')}</div>
+    </section>
+    <section class="settings-pref-card">
+      <div class="settings-pref-head"><strong>界面动效与微交互</strong><small>${motionStatus.systemReduced ? '检测到系统减弱动画，完整档将自动降为精简' : '切页、复制、保存与校验反馈实时生效'}</small></div>
+      <div class="ui-motion-picker" role="group" aria-label="界面动效等级">${motionChoices.map(([id, title, note]) => `
+        <button type="button" class="ui-motion-option ${motionLevel === id ? 'active' : ''}" data-action="ux-motion-level" data-motion-level="${id}" aria-pressed="${motionLevel === id}">
+          <strong>${title}</strong><small>${note}</small>
+        </button>`).join('')}</div>
+    </section>
+    <section class="settings-pref-card">
+      <div class="settings-pref-head"><strong>侧边栏常用工具</strong><small>项目内的剧本规范与检查项请在左侧「项目规则」中单独配置</small></div>
+      <label class="check-setting-row">
+        <input type="checkbox" id="pin-optional-tools" ${readWorkspacePreferences().pinOptionalTools ? 'checked' : ''} />
+        <span><strong>常驻显示镜头工作台、检查与优化</strong><small>不勾选时收纳在侧边栏「更多工具」内，需要时随时展开。</small></span>
+      </label>
+      <div class="form-actions"><button type="button" class="button small" data-action="ux-workspace-save">保存偏好设置</button></div>
+    </section>
+  </div>`;
   const ownerQuickBar = adminAvailable && !member.permanent ? `<section class="membership-admin-banner">
     <div><strong>检测到本机管理员签发密钥</strong><small>无需复制识别码或手动导入，点一下立即为当前电脑开通永久会员。</small></div>
     <button class="button small" data-action="membership-admin-self-activate">一键激活本机永久会员</button>
@@ -1291,11 +1411,23 @@ function renderMembershipModal() {
       </div>
     </section>` : ''}
   </div>`;
-  modalRoot.innerHTML = `<div class="modal-overlay membership-overlay"><div class="modal membership-modal">
-        <div class="modal-head"><div><div class="eyebrow">MEMBERSHIP · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.17')}</div><h2>导演台剧场会员中心</h2></div><button class="modal-close" data-action="close-membership">×</button></div>
-    <section class="membership-current ${member.active ? 'active' : 'expired'}"><div><span>当前身份</span><strong>${escapeHTML(member.planLabel || '读取中')}</strong><small>${escapeHTML(member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`))}</small></div><span class="membership-state">${member.canEdit ? '可编辑' : '只读'}</span></section>
-    ${tabBar}
-    ${activeTab === 'issuer' ? issuerView : activateView}
+  const activePane = activeTab === 'issuer'
+    ? issuerView
+    : activeTab === 'preferences'
+      ? preferencesView
+      : activeTab === 'account' && accountUI
+        ? accountUI.render()
+        : activateView;
+  const showIdentityBanner = activeTab === 'activate' || activeTab === 'account';
+  modalRoot.innerHTML = `<div class="modal-overlay membership-overlay"><div class="modal membership-modal settings-center-modal">
+    <div class="modal-head"><div><h2>账号与设置</h2></div><button class="modal-close" data-action="close-membership" aria-label="关闭账号与设置">×</button></div>
+    <div class="settings-center-body">
+      ${sideNav}
+      <div class="settings-center-pane">
+        ${showIdentityBanner ? `<section class="membership-current ${member.active ? 'active' : 'expired'}"><div><span>当前身份</span><strong>${escapeHTML(member.planLabel || '读取中')}</strong><small>${escapeHTML(member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`))}</small></div><span class="membership-state">${member.canEdit ? '可编辑' : '只读'}</span></section>` : ''}
+        ${activePane}
+      </div>
+    </div>
   </div></div>`;
   const dropzone = modalRoot.querySelector('#membership-dropzone');
   if (dropzone) {
@@ -1400,6 +1532,10 @@ async function refreshMembership({ loadTemplates = true } = {}) {
     try { state.membershipAdmin = await window.directorApi.membershipAdminStatus(); }
     catch { state.membershipAdmin = { available: false }; }
   }
+  if (window.directorApi.accountStatus) {
+    try { state.account = await window.directorApi.accountStatus(); }
+    catch { state.account = null; }
+  }
   state.builtinTemplates = [];
   if (loadTemplates && membershipCanUseBuiltinTemplates()) {
     state.builtinTemplates = await window.directorApi.builtinTemplates();
@@ -1409,7 +1545,7 @@ async function refreshMembership({ loadTemplates = true } = {}) {
 
 function renderShell(content, { liveEditor = null } = {}) {
   if (state.project && state.view === 'rules') content = renderWorkspacePreferencesEntry() + content;
-  const navGroups = { 'director-home': '创作', assets: '素材与资料', review: '审片与设置' };
+  const navGroups = { 'director-home': '创作', assets: '素材与资料', review: '审片与规则' };
   const renderNavItem = ([id, label]) => {
     const kind = viewDocumentKinds[id];
     const active = state.project && (id === 'editor' ? ['outline', 'script', 'shotlist', 'storyboard'].includes(state.view) : state.view === id);
@@ -1418,7 +1554,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const preferences = readWorkspacePreferences();
   const nav = views.filter(([id]) => preferences.pinOptionalTools || !optionalWorkspaceViews.has(id)).map(renderNavItem).join('')
     + (!preferences.pinOptionalTools ? `<details class="optional-tools" ${optionalWorkspaceViews.has(state.view) ? 'open' : ''}><summary>更多工具 <span>2</span></summary>${views.filter(([id]) => optionalWorkspaceViews.has(id)).map(renderNavItem).join('')}</details>` : '')
-    + '<button class="nav-settings-button" data-action="ux-workspace-settings">界面设置</button>';
+    + '<button class="nav-settings-button" data-action="ux-workspace-settings">账号与设置</button>';
   const sidebarChecks = state.project && state.view === 'script'
     ? renderScriptChecks('sidebar')
     : state.project && state.view === 'shotlist'
@@ -1454,11 +1590,17 @@ function renderShell(content, { liveEditor = null } = {}) {
   const select = `<select class="project-select" id="project-switch" aria-label="切换最近项目" title="${escapeHTML(state.project?.projectPath || '选择最近项目')}"><option value="">选择项目</option>${projectOptions}</select>`;
   const status = `<span id="workspace-save-state" role="status" aria-live="polite">${renderSaveState()}</span>`;
   const screeningEntry = `<button class="button secondary small" data-action="screening-show" aria-haspopup="dialog">项目初审</button>`;
-  const commands = `<button class="button secondary small" data-action="open-projects">打开项目</button><button class="button secondary small" data-action="new-project">新建</button><button class="membership-chip ${state.membership?.canEdit ? 'active' : 'expired'}" data-action="open-membership">${escapeHTML(membershipStatusText())}</button>${themeSwitcher}<button class="button secondary small" data-action="assistant-open">导演助手</button><button class="button small" data-view="generate" ${state.project ? '' : 'disabled'}>生成</button>`;
+  const acc = state.account || accountUI?.state?.status || null;
+  const accName = acc?.authenticated
+    ? (String(acc.accountLabel || '').split('@')[0].slice(0, 12) || '已登录')
+    : '账号登录';
+  const accountHub = `<button class="membership-chip account-hub-btn ${state.membership?.canEdit ? 'active' : 'expired'} ${acc?.authenticated ? 'is-signed-in' : ''}" data-action="open-account" aria-haspopup="dialog" title="${escapeHTML(acc?.authenticated ? `已登录：${acc.accountLabel} · ${membershipStatusText()}` : `打开账号与设置（${membershipStatusText()}）`)}"><span class="account-hub-name">${escapeHTML(accName)}</span><span class="account-hub-sep" aria-hidden="true">·</span><span class="account-hub-plan">${escapeHTML(membershipStatusText())}</span></button>`;
+  const globalEntries = `${accountHub}${screeningEntry}`;
+  const commands = `<button class="button secondary small" data-action="open-projects">打开项目</button><button class="button secondary small" data-action="new-project">新建</button><button class="button secondary small" data-action="ux-workspace-settings">设置</button><button class="button secondary small" data-action="assistant-open">导演助手</button><button class="button small" data-view="generate" ${state.project ? '' : 'disabled'}>生成</button>`;
   const standardBar = (extra = '') => `<div class="topbar-row">${select}<div class="top-actions">${status}${extra}${commands}</div></div>${workspaceUI.renderBar()}`;
   const projectHeader = reviewHeader
-    ? `<div class="workspace-quick-actions">${screeningEntry}<button class="button secondary small review-project-toggle" popovertarget="review-project-tools" title="${escapeHTML(state.project.title)}">项目与窗口 ▾</button><div id="review-project-tools" popover>${standardBar()}</div></div>`
-    : state.project ? workspaceUI.renderBar({ select, status, commands, globalTool: screeningEntry }) : standardBar(screeningEntry);
+    ? `<div class="workspace-quick-actions">${globalEntries}<button class="button secondary small review-project-toggle" popovertarget="review-project-tools" title="${escapeHTML(state.project.title)}">项目与窗口 ▾</button><div id="review-project-tools" popover>${standardBar()}</div></div>`
+    : state.project ? workspaceUI.renderBar({ select, status, commands, globalTool: globalEntries }) : standardBar(globalEntries);
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
@@ -1983,9 +2125,9 @@ function renderGenerate() {
   const chrome = state.chromeStatus;
   const tabs = chrome?.tabs || [];
   const modes = [
-    ['api', 'API 接口', '选择服务商和模型，按项目文件直接生成。'],
-    ['embedded', '软件内 ChatGPT', '沿用旧版内置任务。'],
-    ['chrome', 'ChatGPT 网页', '沿用旧版 Chrome 网页任务。']
+    ['api', 'API / Magpie 引擎'],
+    ['embedded', '内置 ChatGPT（旧版）'],
+    ['chrome', 'Chrome 网页（旧版）']
   ];
   const webSettings = `<article class="card generation-settings"><div class="card-title"><h2>${mode === 'chrome' ? '网页连接' : '内置任务'}</h2><span class="badge">旧版方式</span></div>
     <div class="grid two"><div class="field"><label>单步最长等待</label><select data-bind="chatGptRunner.waitMinutes"><option value="30" ${Number(runner.waitMinutes) === 30 ? 'selected' : ''}>30 分钟</option><option value="50" ${Number(runner.waitMinutes) !== 30 ? 'selected' : ''}>50 分钟</option></select></div>
@@ -1994,9 +2136,12 @@ function renderGenerate() {
     ${mode === 'chrome' ? `<div class="form-actions"><button class="button secondary" data-action="open-chrome-permission">Chrome 授权</button><button class="button secondary" data-action="refresh-chrome-status">连接并刷新</button><button class="button quiet small" data-action="reset-chrome">重连</button></div><p class="hint">${chrome ? chrome.ok ? `已连接，发现 ${chrome.tabs.length} 个 ChatGPT 页面。` : escapeHTML(chrome.reason || '') : '连接后选择网页。'}</p>` : '<p class="hint">任务在软件内的 ChatGPT 页面运行。</p>'}
     <div class="form-actions"><button class="button" data-action="open-workflow-review">生成当前集</button><button class="button secondary" data-action="open-workflow-batch">批量生成</button><button class="button quiet small" data-action="open-chatgpt">打开 ChatGPT</button><button class="button quiet small" data-action="save-rule-settings">保存设置</button></div>
   </article>`;
-  return `<section class="page generation-page"><div class="page-heading"><div><div class="eyebrow">GENERATION</div><h1>生成</h1><p class="lead">第 ${directorEpisodeSlots.label(project, project.currentEpisode)} 集 · 选择方式，核对输入与模板后开始。</p></div><button class="button secondary" data-view="editor">进入编辑与检查</button></div>
-    <div class="generation-modes" role="group" aria-label="生成方式">${modes.map(([id, label, note]) => `<label class="generation-mode ${mode === id ? 'selected' : ''}"><input type="radio" name="generation-mode" data-bind="generationMode" value="${id}" ${mode === id ? 'checked' : ''}><strong>${label}</strong><span>${note}</span></label>`).join('')}</div>
-    ${mode === 'api' ? `<article class="card generation-start"><div><strong>开始生成</strong><p class="hint">运行前可核对输入文件与所选模板，首次使用请先保存下方接口配置。</p></div><div class="form-actions"><button class="button" data-action="ai-open-batch" data-kind="script" data-current="true">本集剧本</button><button class="button secondary" data-action="ai-open-batch" data-kind="pair" data-current="true">本集分镜与提示词</button><button class="button quiet" data-action="ai-open-batch" data-kind="pair">批量生成</button></div></article>${renderAiPanel(true)}` : webSettings}
+  return `<section class="page generation-page"><div class="page-heading"><div><h1>生成工作台</h1><p class="lead">第 ${directorEpisodeSlots.label(project, project.currentEpisode)} 集 · 核对输入、能力档位与模板后开始生成。</p></div><button class="button secondary" data-view="editor">进入编辑与检查</button></div>
+    <div class="generation-mode-bar">
+      <div class="generation-mode-pills" role="radiogroup" aria-label="生成方式">${modes.map(([id, label]) => `<label class="generation-mode-pill ${mode === id ? 'selected' : ''}"><input type="radio" name="generation-mode" data-bind="generationMode" value="${id}" ${mode === id ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>
+      ${mode === 'api' ? `<div class="form-actions"><button class="button" data-action="ai-open-batch" data-kind="script" data-current="true">生成本集剧本</button><button class="button secondary" data-action="ai-open-batch" data-kind="pair" data-current="true">生成分镜与提示词</button><button class="button quiet" data-action="ai-open-batch" data-kind="pair">批量生成</button></div>` : ''}
+    </div>
+    ${mode === 'api' ? renderAiPanel(true) : webSettings}
     <div class="generation-footer"><button class="button secondary" data-view="rules">${mode === 'api' ? 'API 输入文件' : '工作流模板与规则'}</button><button class="button quiet" data-view="project">查看项目文件</button></div>
   </section>`;
 }
@@ -2027,7 +2172,7 @@ function renderRules() {
     return `<article class="card"><div class="card-title"><h2>${title}</h2><button class="button quiet small" data-action="import-rules" data-rule-category="${category}">导入</button></div>${entries.length ? `<div class="version-list">${entries.map((doc) => `<label class="version"><input type="checkbox" data-rule-id="${doc.id}" ${doc.enabled !== false ? 'checked' : ''} style="margin-right:7px"><span class="version-name" style="display:inline">${escapeHTML(doc.name)}</span></label>`).join('')}</div>` : '<p class="hint">尚未导入。</p>'}</article>`;
   };
   return `<section class="page">
-    <div class="rules-toolbar"><div class="rules-toolbar-title"><strong>规则与设置</strong><span>模板、项目记忆与执行规则</span></div><div class="rules-toolbar-actions"><button class="button quiet small" data-action="open-global-find-replace">全局查找替换</button><button class="button small" data-action="save-rule-settings">保存</button></div></div>
+    <div class="rules-toolbar"><div class="rules-toolbar-title"><strong>项目规则</strong><span>当前项目的模板、记忆与执行规范（仅作用于本项目）</span></div><div class="rules-toolbar-actions"><button class="button quiet small" data-action="open-global-find-replace">全局查找替换</button><button class="button small" data-action="save-rule-settings">保存</button></div></div>
     <article class="card" style="margin-top:16px"><div class="card-title"><h2>工作流模板文件</h2><span class="badge">本集任务依据</span></div><p class="hint">网页方式上传模板与本集文件；API 方式读取文件正文发送。提示词默认使用 30 秒版本。</p><div class="grid two" style="margin-top:12px">${templateCard('script', '① 原文 → 剧本', '小说原文与模板')}${templateCard('shotlist', '② 剧本 → 分镜', '剧本与模板')}${templateCard('prompt30', '③ 分镜 → 提示词（30 秒）', '默认版本')}${templateCard('prompt15', '③ 分镜 → 提示词（15 秒）', '可在执行审核时切换')}</div></article>
     <div style="margin-top:16px">${renderBuiltinTemplateLibrary()}</div>
     <article class="card rules-priority-card" style="margin-top:16px"><div class="card-title"><h2>执行优先级</h2></div><div class="field"><textarea data-bind="executionPriority">${escapeHTML(project.executionPriority || defaultExecutionPriority)}</textarea></div></article>
@@ -2711,15 +2856,23 @@ function documentFindMatches(content, query, limit = 200) {
   const target = needle.toLocaleLowerCase();
   const matches = [];
   let start = 0;
+  let line = 1;
+  let lineScanPos = 0;
   let index = searchable.indexOf(target, start);
   while (index >= 0) {
+    while (lineScanPos < index) {
+      const nl = source.indexOf('\n', lineScanPos);
+      if (nl < 0 || nl >= index) break;
+      line += 1;
+      lineScanPos = nl + 1;
+    }
+    lineScanPos = index;
     const lineStart = source.lastIndexOf('\n', index - 1) + 1;
     const lineEnd = source.indexOf('\n', index);
     const rawLine = source.slice(lineStart, lineEnd >= 0 ? lineEnd : source.length).replace(/\r$/, '');
     const prefixStart = Math.max(0, index - lineStart - 42);
     const suffixEnd = Math.min(rawLine.length, index - lineStart + needle.length + 60);
     const excerpt = `${prefixStart ? '…' : ''}${rawLine.slice(prefixStart, suffixEnd).trim()}${suffixEnd < rawLine.length ? '…' : ''}`;
-    const line = source.slice(0, index).split(/\r?\n/).length;
     matches.push({ start: index, end: index + needle.length, line, column: index - lineStart + 1, excerpt });
     if (matches.length >= limit) return { matches, overflow: searchable.indexOf(target, index + Math.max(needle.length, 1)) >= 0 };
     start = index + Math.max(needle.length, 1);
@@ -4095,7 +4248,11 @@ document.addEventListener('dragstart', (event) => {
 });
 
 document.addEventListener('scroll', (event) => {
-  if (event.target.matches?.('textarea[data-highlight-layer]')) updateHighlightedEditor(event.target);
+  const textarea = event.target;
+  if (!textarea?.matches?.('textarea[data-highlight-layer]')) return;
+  const layer = document.getElementById(textarea.dataset.highlightLayer);
+  if (!layer) return;
+  layer.style.transform = `translateY(${-textarea.scrollTop}px)`;
 }, true);
 
 document.addEventListener('pointerdown', (event) => {
@@ -4328,9 +4485,19 @@ async function handleAppClick(event) {
   if(requestedAction?.startsWith('director-'))return directorUI.action(requestedAction,button);
   if(requestedAction?.startsWith('html-'))return htmlLibraryUI.action(requestedAction,button);
   if(requestedAction?.startsWith('flow-')||requestedAction?.startsWith('quality-'))return automationUI.action(requestedAction);
-  if (requestedAction === 'open-membership') {
+  if (requestedAction === 'open-account') {
+    state.membershipTab = 'account';
     state.membershipModalOpen = true;
     await refreshMembership({ loadTemplates: false });
+    await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
+    renderMembershipModal();
+    return;
+  }
+  if (requestedAction === 'open-membership') {
+    state.membershipTab = 'activate';
+    state.membershipModalOpen = true;
+    await refreshMembership({ loadTemplates: false });
+    await accountUI?.refresh?.({ loadDevices: false }).catch(() => {});
     renderMembershipModal();
     return;
   }
@@ -4340,8 +4507,15 @@ async function handleAppClick(event) {
     return;
   }
   if (requestedAction === 'membership-tab') {
-    state.membershipTab = button.dataset.tab === 'issuer' ? 'issuer' : 'activate';
+    state.membershipTab = ['account', 'activate', 'preferences', 'issuer'].includes(button.dataset.tab) ? button.dataset.tab : 'account';
+    if (state.membershipTab === 'account') {
+      await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
+    }
     renderMembershipModal();
+    return;
+  }
+  if (requestedAction?.startsWith('account-') && accountUI) {
+    await accountUI.handleAction(requestedAction, button, modalRoot);
     return;
   }
   if (requestedAction === 'membership-copy-machine') {
@@ -4563,10 +4737,11 @@ async function handleAppClick(event) {
   if (action === 'set-ui-theme') {
     state.uiTheme = applyUiTheme(button.dataset.theme);
     rememberUiTheme(state.uiTheme);
-    document.querySelectorAll('.theme-choice').forEach(choice=>{
+    document.querySelectorAll('.theme-choice, .pref-theme-option').forEach(choice=>{
       const active=choice.dataset.theme===state.uiTheme;
       choice.classList.toggle('active',active);choice.setAttribute('aria-pressed',String(active));
     });
+    if (state.membershipModalOpen) renderMembershipModal();
     window.DirectorUIMotion?.syncGlideTracks?.();
     showToast(state.uiTheme === 'dark' ? '已切换为黑色夜间主题。' : state.uiTheme === 'morandi' ? '已切换为莫兰迪护眼主题。' : '已切换为明亮主题。');
     return;
@@ -5056,12 +5231,17 @@ window.addEventListener('beforeunload', event => {
       const status = document.querySelector('#global-search-progress');
       if (status) status.textContent = dialog.progressText;
     });
-    const workspaceBootstrap = await workspaceUI.initialize();
-    await refreshMembership();
     aiInitBatchEvents();
-    await aiEnsureProviders();
-    state.projects = await window.directorApi.listProjects();
-    state.storeNotice = await window.directorApi.projectStoreStatus?.();
+    // Parallelize independent boot IPCs and never block first paint on local Magpie HTTP probing.
+    const [workspaceBootstrap, _membership, projectsList, storeNotice] = await Promise.all([
+      workspaceUI.initialize(),
+      refreshMembership(),
+      window.directorApi.listProjects(),
+      window.directorApi.projectStoreStatus?.()
+    ]);
+    state.projects = projectsList;
+    state.storeNotice = storeNotice;
+    void aiEnsureProviders().catch(() => {});
     const lastPath = workspaceBootstrap.projectPath ? projectPathKey(workspaceBootstrap.projectPath) : lastProjectPath();
     const recentProject = state.projects.find(project => !project.unavailable && projectPathKey(project.projectPath) === lastPath)
       || state.projects.find(project => !project.unavailable);

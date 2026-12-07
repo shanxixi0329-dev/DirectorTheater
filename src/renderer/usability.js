@@ -20,7 +20,7 @@ function renderLocalCheckContext(kind) {
 }
 
 function renderWorkspacePreferencesEntry() {
-  return `<article class="card workspace-preferences-entry"><div><h2>我的工作台</h2><p class="hint">本地检查项目、检查依据与常用工具入口。</p></div><div class="form-actions"><button class="button secondary" data-action="ux-check-settings">本地检查设置</button><button class="button quiet" data-action="ux-workspace-settings">界面设置</button></div></article>`;
+  return `<article class="card workspace-preferences-entry"><div><h2>项目检查规则</h2><p class="hint">配置当前项目的本地检查项与核对依据；软件外观、动效与个人账号请前往「账号与设置」。</p></div><div class="form-actions"><button class="button secondary" data-action="ux-check-settings">本地检查设置</button><button class="button quiet" data-action="ux-workspace-settings">账号与设置</button></div></article>`;
 }
 
 function arrangeUsabilityDialog() {
@@ -147,7 +147,10 @@ async function handleUsabilityAction(action, button = null) {
     state.actionDialog = { type: 'local-check-settings', draft: localCheckPolicy() };
     renderActionDialog();
   } else if (action === 'ux-workspace-settings') {
-    state.actionDialog = { type: 'workspace-settings' }; renderActionDialog();
+    state.actionDialog = null;
+    state.membershipTab = 'preferences';
+    state.membershipModalOpen = true;
+    renderMembershipModal();
   } else if (action === 'ux-motion-level') {
     const level = button?.dataset?.motionLevel || 'full';
     const next = window.DirectorUIMotion?.setLevel?.(level);
@@ -161,8 +164,13 @@ async function handleUsabilityAction(action, button = null) {
     const label = active === 'off' ? '已关闭界面动效。' : active === 'reduced' ? '已切换为精简反馈。' : '已切换为完整动效。';
     showToast(label);
   } else if (action === 'ux-workspace-save') {
-    localStorage.setItem('director-workspace-preferences', JSON.stringify({ pinOptionalTools: document.querySelector('#pin-optional-tools').checked }));
-    closeActionDialog();
+    localStorage.setItem('director-workspace-preferences', JSON.stringify({ pinOptionalTools: Boolean(document.querySelector('#pin-optional-tools')?.checked) }));
+    if (state.membershipModalOpen) {
+      render();
+      showToast('界面偏好已保存。');
+    } else {
+      closeActionDialog();
+    }
   } else if (action === 'ux-check-defaults' || action === 'ux-check-none') {
     dialog.draft = window.DirectorLocalChecks.normalize();
     if (action === 'ux-check-none') for (const kind of Object.keys(window.DirectorLocalChecks.catalog)) for (const key of Object.keys(dialog.draft[kind])) dialog.draft[kind][key] = false;

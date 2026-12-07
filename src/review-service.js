@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const slots = require('./episode-slots');
 const { spreadsheet, esc } = require('./review-export');
+const { writeFileAtomically } = require('./atomic-fs');
 const EXTENSIONS = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.wmv', '.flv', '.ts', '.mts', '.m2ts']);
 const stamp = () => new Date().toISOString();
 const timeLabel = (n) => { n = Math.max(0, Number(n) || 0); return `${String(Math.floor(n / 3600)).padStart(2, '0')}:${String(Math.floor(n / 60) % 60).padStart(2, '0')}:${(n % 60).toFixed(2).padStart(5, '0')}`; };
@@ -62,27 +63,20 @@ function createReviewService() {
     db.storageRoot = root;
     db.updatedAt = new Date(Math.max(Date.now(), (Date.parse(db.updatedAt) || 0) + 1)).toISOString();
     const persisted = { ...db }; delete persisted.storageRoot;
-    const dest = path.join(root, '审片记录.json'), temp = `${dest}.${crypto.randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(temp, JSON.stringify(persisted, null, 2), 'utf8');
-      await fs.copyFile(dest, `${dest}.bak`).catch((e) => { if (e.code !== 'ENOENT') throw e; });
-      for (let attempt = 0; attempt < 6; attempt += 1) {
-        try { await fs.rename(temp, dest); break; }
-        catch (error) {
-          if (!['EACCES', 'EBUSY', 'EPERM'].includes(error?.code) || attempt === 5) throw error;
-          await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
-        }
-      }
-    } finally {
-      await fs.rm(temp, { force: true }).catch(() => {});
-    }
+    const dest = path.join(root, '审片记录.json');
+    await writeFileAtomically(dest, JSON.stringify(persisted, null, 2), { encoding: 'utf8', backup: true });
   }
   function present(project, db) {
     const root = db.storageRoot || rootOf(project);
     return { ...db, root, videos: db.videos.map((v) => ({ ...v, url: pathToFileURL(v.path).href,
       needsRevision: v.status === 'issues' && !db.notes.some((n) => !n.deleted && n.videoId === v.id),
       openCount: db.notes.filter((n) => !n.deleted && n.videoId === v.id && !n.resolved).length })),
-    notes: db.notes.filter((n) => !n.deleted).map((n) => ({ ...n, screenshotUrl: n.screenshot ? pathToFileURL(path.join(root, n.screenshot)).href : '' })) };
+    notes: db.notes.filter((n) => !n.deleted).map((n) => ({
+      ...n,
+      screenshotUrl: n.screenshot
+        ? `${pathToFileURL(path.join(root, n.screenshot)).href}?v=${encodeURIComponent(n.updatedAt || n.createdAt || '')}`
+        : ''
+    })) };
   }
   async function load(project) { return present(project, await read(project)); }
   async function scan(project, db, folder) {
@@ -144,9 +138,9 @@ function createReviewService() {
         if (!data.startsWith('data:image/png;base64,') || data.length > 24 * 1024 * 1024) throw Error('截图格式不正确或过大。');
         const png = Buffer.from(data.slice(22), 'base64');
         if (!png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw Error('截图不是 PNG。');
-        const dir = path.join(rootOf(project), '截图'); await fs.mkdir(dir, { recursive: true });
+        const targetRoot = preferredRootOf(project);
         note.screenshot = path.join('截图', `${note.id}.png`);
-        await fs.writeFile(path.join(rootOf(project), note.screenshot), png);
+        await writeFileAtomically(path.join(targetRoot, note.screenshot), png, { encoding: null });
       }
       if (!current) db.notes.push(note);
       if (!note.resolved) video.status = 'issues';
@@ -161,7 +155,8 @@ function createReviewService() {
     await write(project, db); return present(project, db);
   }
   function act(project, input) {
-    const key = rootOf(project), prior = queues.get(key) || Promise.resolve();
+    // Always key serial queue by canonical preferred root so legacy-folder migration never splits the queue.
+    const key = preferredRootOf(project).toLowerCase(), prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(() => mutate(project, input));
     queues.set(key, next);
     next.finally(() => { if (queues.get(key) === next) queues.delete(key); }).catch(() => {});

@@ -7,6 +7,8 @@ const episodeSlots = require('./episode-slots');
 const { createReadOnlyProjectAgent } = require('./project-agent');
 const { builtinTemplateById, readBuiltinTemplate } = require('./template-library');
 const { runPairPipeline } = require('./pair-pipeline');
+const { getTierPolicy, recordAiUsage } = require('./ai-agent-engine');
+const { writeFileAtomically } = require('./atomic-fs');
 
 const INPUT_FOLDER = { script: '00 小说原文', shotlist: '03 剧本', pair: '03 剧本', storyboard: '04 分镜' };
 const OUTPUT_FOLDER = { script: '03 剧本', shotlist: '04 分镜', storyboard: '05 seedance提示词' };
@@ -58,45 +60,82 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     return config;
   }
 
+  function enabledDocuments(project, collection, category) {
+    return (project[collection] || []).filter((doc) => doc.enabled !== false && doc.category === category);
+  }
+
   function enabledDocument(project, collection, category) {
-    const items = (project[collection] || []).filter((doc) => doc.enabled !== false && doc.category === category);
-    return items.at(-1) || null;
+    return enabledDocuments(project, collection, category).at(-1) || null;
   }
 
   async function requirementBlock(project, category, label, required = true) {
-    let doc = enabledDocument(project, 'ruleDocuments', category);
-    if (!doc) {
+    const enabledList = enabledDocuments(project, 'ruleDocuments', category);
+    let docs = enabledList;
+    if (!docs.length) {
       const templates = project.workflowTemplates || {};
-      doc = category === 'script'
+      const fallback = category === 'script'
         ? templates.script
         : category === 'storyboard'
           ? templates.shotlist
           : category === 'shared'
             ? (String(templates.promptMode) === '15' ? templates.prompt15 : templates.prompt30)
             : null;
+      if (fallback) docs = [fallback];
     }
-    if (!doc?.path && !doc?.builtin) {
+    const validDocs = docs.filter(doc => doc?.path || doc?.builtin);
+    if (!validDocs.length) {
       if (!required) return null;
       throw new Error(`还没有选择“${label}”。请到「API 输入文件」中选择 1 份要求文件。`);
     }
-    if (doc.builtin) {
-      await assertBuiltinTemplates();
-      const loaded = await readBuiltinTemplate(doc.id);
-      const displayName = `${loaded.template.label || loaded.template.name}${loaded.customized ? '（已自定义）' : ''}`;
-      return {
-        name: displayName,
-        fileName: loaded.template.name,
-        id: loaded.template.id,
-        builtin: true,
-        customized: Boolean(loaded.customized),
-        path: loaded.template.customPath || loaded.template.path,
-        chars: String(loaded.content || '').length,
-        text: `【${label}：${displayName}】\n${loaded.content}`
-      };
+    if (validDocs.length === 1) {
+      const doc = validDocs[0];
+      if (doc.builtin) {
+        await assertBuiltinTemplates();
+        const loaded = await readBuiltinTemplate(doc.id);
+        const displayName = `${loaded.template.label || loaded.template.name}${loaded.customized ? '（已自定义）' : ''}`;
+        return {
+          name: displayName,
+          fileName: loaded.template.name,
+          id: loaded.template.id,
+          builtin: true,
+          customized: Boolean(loaded.customized),
+          path: loaded.template.customPath || loaded.template.path,
+          chars: String(loaded.content || '').length,
+          text: `【${label}：${displayName}】\n${loaded.content}`
+        };
+      }
+      const content = await readTextDocument(doc.path);
+      return { name: doc.name, path: doc.path, builtin: false, customized: false, chars: String(content || '').length,
+        text: `【${label}：${doc.name}】\n${content}` };
     }
-    const content = await readTextDocument(doc.path);
-    return { name: doc.name, path: doc.path, builtin: false, customized: false, chars: String(content || '').length,
-      text: `【${label}：${doc.name}】\n${content}` };
+    // Preserve ALL enabled rules in the category instead of dropping earlier ones via .at(-1).
+    const texts = [];
+    const names = [];
+    let totalChars = 0;
+    for (const doc of validDocs) {
+      if (doc.builtin) {
+        await assertBuiltinTemplates();
+        const loaded = await readBuiltinTemplate(doc.id);
+        const displayName = `${loaded.template.label || loaded.template.name}${loaded.customized ? '（已自定义）' : ''}`;
+        names.push(displayName);
+        totalChars += String(loaded.content || '').length;
+        texts.push(`【${label}：${displayName}】\n${loaded.content}`);
+      } else {
+        const content = await readTextDocument(doc.path);
+        names.push(doc.name || path.basename(doc.path));
+        totalChars += String(content || '').length;
+        texts.push(`【${label}：${doc.name || path.basename(doc.path)}】\n${content}`);
+      }
+    }
+    const primary = validDocs.at(-1);
+    return {
+      name: names.join(' + '),
+      path: primary.path || '',
+      builtin: Boolean(primary.builtin),
+      customized: false,
+      chars: totalChars,
+      text: texts.join('\n\n')
+    };
   }
 
   async function taskRequirements(project, kind) {
@@ -281,6 +320,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
 
   async function completeWithContext(project, { kind, episodeNumber, config, messages,
     alreadyReadFiles = [], signal, onDelta = () => {}, onEvent: completionEvent = () => {}, completion = {} }) {
+    const startedAt = Date.now();
     const agent = createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocument, signal });
     const context = await agent.prepareContext({ alreadyReadFiles, onEvent: completionEvent, signal });
     if (signal?.aborted) throw new aiCore.ApiError('本次任务已取消。');
@@ -292,19 +332,29 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
       context.warnings.length ? `【读取提示】${context.warnings.join('；')}` : ''].filter(Boolean).join('\n\n');
     if (lastUser) lastUser.content = `${lastUser.content || ''}\n\n${contextText}`;
     else preparedMessages.push({ role: 'user', content: contextText });
-    const readingInstruction = `【只读智能核对】
-程序已按本集范围实际读取必要输入、可确定的前后集当前稿、项目记忆和用户启用的相关参照。先充分理解这些已提供资料；不要为了重复读取而重发同一文件。
-如有明确且尚未读取的相关文件，可用只读工具继续核对。已标出歧义的候选不得自行混用，用户选择的要求文件保持原样。本集小说原文或剧本是事实边界，相邻集只能用作连续性参考。
-资料足够后调用 finish_reading 结束读取；随后仍需充分思考、生成唯一成品并检查内容和逻辑，不要反复重做完整正文。`;
+    const readingInstruction = `【只读智能核对与自检工作流】
+程序已按本集范围实际读取必要输入、可确定的前后集当前稿、项目记忆、资产规范摘要和用户启用的相关参照。先充分理解这些已提供资料；不要为了重复读取而重发同一文件。
+如有明确且尚未读取的相关线索，可调用只读工具（search_project_text / read_file_slice / get_episode_assets / read_project_file）继续核对；也可在定稿前调用 verify_draft 做本地结构/时长/素材自检。已标出歧义的候选不得自行混用，用户选择的要求文件保持原样。本集小说原文或剧本是事实边界，相邻集只能用作连续性参考。
+资料足够后调用 finish_reading 结束读取；随后充分思考、生成唯一成品并检查内容和逻辑，不要反复重做完整正文。`;
     const system = preparedMessages.find((message) => message.role === 'system');
     if (system) system.content = `${system.content || ''}\n\n${readingInstruction}`;
     else preparedMessages.unshift({ role: 'system', content: readingInstruction });
+    const isLikelyDeliverable = (text) => {
+      const body = String(text || '').trim();
+      if (body.length < 280) return false;
+      if (kind === 'script') return /\d+\s*[-—–]\s*\d+\s+/.test(body) || /^第\s*\d+\s*集/m.test(body);
+      if (kind === 'shotlist') return /^\s*\|\s*(?:镜号|镜头|\d+)/m.test(body);
+      if (kind === 'storyboard') return /第\s*\d+\s*组|镜头\s*\d+/.test(body);
+      return false;
+    };
     let result;
     try {
       result = await aiCore.runToolAgent({
         ...completion,
         config, messages: preparedMessages, tools: agent.tools, executeTool: agent.executeTool,
         finishToolName: 'finish_reading',
+        acceptDirectDeliverable: true,
+        isDeliverable: isLikelyDeliverable,
         finalInstruction: `资料读取已经结束。关闭读取工具，根据原始用户要求和已经读取的材料完成本集任务：
 1. 充分思考本集内容、逻辑和前后衔接，在内部确定唯一方案，只生成一份最终成品。
 2. 本集固定输入是事实边界；相邻集只用作连续性参考，不提前或补写其他集内容。严格保留用户选用的要求文件和手输要求。
@@ -320,7 +370,6 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
       if (!toolUnsupported || signal?.aborted) throw error;
       completionEvent({ type: 'smart-read-fallback', reason, contextPrepared: true,
         filesRead: context.filesRead, missing: context.missing, warnings: context.warnings });
-      // 工具调用不兼容也必须保留已经实际读取的关联资料，不能退回只有本集固定输入。
       const fallbackMessages = preparedMessages.map((message) => ({ ...message }));
       const fallbackUser = fallbackMessages.findLast((message) => message.role === 'user');
       fallbackUser.content += '\n\n【读取已完成，直接生成】本接口不支持工具调用，但程序已经实际读取并提供上述关联材料。现在根据原始用户要求充分思考，完成本集唯一成品并检验内容和逻辑，最后直接输出成品正文。不要输出读取摘要，不要请求工具，也不要补写相邻集事件。';
@@ -331,6 +380,12 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     result.agent = { ...(result.agent || {}), prepared: true, preparedChars: context.chars,
       filesRead: [...new Set([...context.filesRead, ...(result.agent?.filesRead || [])])],
       missing: context.missing, warnings: context.warnings };
+    void recordAiUsage(project, {
+      task: kind, tier: config.aiTier || 'deep', episode: episodeNumber,
+      provider: config.provider, requestedModel: config.model, servedModel: result.responseModel || config.model,
+      requestedEffort: completion.finalReasoningEffort || '', actualEffort: result.actualEffort || '',
+      usage: result.usage, ms: Date.now() - startedAt, toolCalls: result.agent?.toolCalls || 0, ok: true
+    });
     return result;
   }
 
@@ -382,11 +437,13 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     controller = new AbortController();
     try {
       const messages = [
-        { role: 'system', content: String(prompt || '') },
-        { role: 'user', content: attachments.join('\n\n') || '请按系统消息完成本次任务。' }
+        { role: 'system', content: '你是中文短剧与AI漫剧专业制作助手。请严格遵循用户给出的任务要求与项目资料，直接输出高质量成品正文。' },
+        { role: 'user', content: [String(prompt || '').trim(), attachments.join('\n\n')].filter(Boolean).join('\n\n') || '请按任务要求完成本次创作。' }
       ];
       const smartReadEnabled = config.smartRead !== false && ['script', 'shotlist', 'storyboard', 'pair'].includes(kind);
-      const completion = aiCore.scriptCompletionOptions(config, kind);
+      const completion = kind === 'script'
+        ? aiCore.scriptCompletionOptions(config, kind)
+        : aiCore.completionOptionsForTask(config, kind || 'script');
       const notify = event => onEvent({ ...event, kind, episodeNumber: Number(project.currentEpisode) });
       const result = smartReadEnabled
         ? await completeWithContext(project, { kind, episodeNumber: Number(project.currentEpisode), config, messages, alreadyReadFiles,
@@ -479,7 +536,10 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
     }).sort((a, b) => a - b);
     if (!episodes.length) throw new Error('选定范围内没有可处理的集。');
     const smartReadEnabled = config.smartRead !== false;
-    const completion = aiCore.scriptCompletionOptions(config, kind);
+    const tierPolicy = getTierPolicy(config.aiTier, 'deep');
+    const completion = kind === 'script'
+      ? aiCore.scriptCompletionOptions(config, kind)
+      : aiCore.completionOptionsForTask(config, kind);
     const previewByEpisode = new Map();
     // 保留用户已选要求文件；缺失或无会员权限时不发请求、不清已有断点。
     await taskRequirements(project, kind);
@@ -529,10 +589,18 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
                   content: shotlist.content
                 }] : [])] };
           },
-          complete: ({ stage, episodeNumber, messages, input, signal, onDelta, onEvent: completionEvent }) => smartReadEnabled
-            ? completeWithContext(input.project, { kind: stage, episodeNumber, config, messages,
-              alreadyReadFiles: input.readDocuments, signal, onDelta, onEvent: completionEvent })
-            : aiCore.chatCompletion(config, messages, { signal, onDelta, onEvent: completionEvent, stopMarker: '<<<AIGC_FINAL_DONE>>>' }),
+          complete: ({ stage, episodeNumber, messages, input, isRepair, signal, onDelta, onEvent: completionEvent }) => {
+            const stageCompletion = aiCore.completionOptionsForTask(config, stage);
+            // Repair retries must NEVER re-enter completeWithContext() (which would duplicate prepareContext & tools).
+            if (smartReadEnabled && !isRepair) {
+              return completeWithContext(input.project, { kind: stage, episodeNumber, config, messages,
+                alreadyReadFiles: input.readDocuments, signal, onDelta, onEvent: completionEvent, completion: stageCompletion });
+            }
+            return aiCore.chatCompletion(config, messages, {
+              ...finalRequest(stageCompletion, signal, onDelta, completionEvent),
+              stopMarker: '<<<AIGC_FINAL_DONE>>>'
+            });
+          },
           archive: (stage, episodeNumber, content) => archive(project, stage, episodeNumber, content)
         });
         emit({ type: 'batch-end', kind, ...result });
@@ -554,6 +622,18 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
             alreadyReadFiles: previewByEpisode.get(episodeNumber)?.readDocuments || [],
             signal, onDelta, onEvent: completionEvent, completion })
           : aiCore.chatCompletion(turnConfig, directCompletionMessages(messages, completion), finalRequest(completion, signal, onDelta, completionEvent)),
+        repairContent: tierPolicy.maxRepairPasses > 0 ? async ({ content: badContent, problems, messages: baseMessages, episodeNumber, signal, onDelta, onEvent: repairEvent }) => {
+          const repairMessages = [
+            ...baseMessages,
+            { role: 'assistant', content: badContent },
+            { role: 'user', content: `上稿未通过本地结构/规范校验，明确问题如下：${problems.join('；')}。请基于原始输入仅修正上述问题，完整保留正确情节、台词与结构，直接输出修订后的唯一完整成品正文，并在末尾输出 <<<AIGC_FINAL_DONE>>>。` }
+          ];
+          const repaired = await aiCore.chatCompletion(config, repairMessages, {
+            ...finalRequest(completion, signal, onDelta, repairEvent),
+            stopMarker: '<<<AIGC_FINAL_DONE>>>'
+          });
+          return aiCore.stampGenerationModel(aiCore.normalizeReply(repaired.content), repaired.responseModel || config.model, kind);
+        } : undefined,
         save: async (episodeNumber, content) => {
           const result = await archive(project, kind, episodeNumber, content);
           emit({ type: 'saved', kind, episodeNumber, outputPath: result.outputPath });
@@ -561,10 +641,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
         checkpoint: {
           load: async () => { try { return JSON.parse(await fs.readFile(checkpointPath, 'utf8')); } catch { return null; } },
           save: async (state) => {
-            await fs.mkdir(path.dirname(checkpointPath), { recursive: true });
-            const temp = `${checkpointPath}.${process.pid}.tmp`;
-            await fs.writeFile(temp, JSON.stringify({ ...state, range: { start, end }, at: new Date().toISOString() }, null, 2), 'utf8');
-            await fs.rename(temp, checkpointPath);
+            await writeFileAtomically(checkpointPath, JSON.stringify({ ...state, range: { start, end }, at: new Date().toISOString() }, null, 2), 'utf8');
           }
         },
         onEvent: (event) => emit({ ...event, kind })

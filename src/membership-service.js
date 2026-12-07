@@ -6,7 +6,9 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { TRIAL_DAYS, PLANS, resolveMembership, verifyLicenseToken, signLicensePayload, normalizeMachineCode } = require('./membership-core');
+const { resolveEntitlements } = require('./entitlement-core');
 const { listBuiltinTemplates } = require('./template-library');
+const { writeFileAtomically } = require('./atomic-fs');
 
 const execFileAsync = promisify(execFile);
 
@@ -63,8 +65,16 @@ async function createMachineCode() {
   return `DT-${digest.match(/.{1,6}/g).join('-')}`;
 }
 
-async function readRegistryValue(name) {
-  if (process.platform !== 'win32' || process.env.DIRECTOR_THEATER_DISABLE_REGISTRY === '1') return '';
+function registryDisabled(app) {
+  if (process.env.DIRECTOR_THEATER_DISABLE_REGISTRY !== '1') return false;
+  // Never allow the env-var registry bypass in packaged production builds
+  // unless running under explicit isolated QA/test userData.
+  if (app?.isPackaged && !process.env.DIRECTOR_THEATER_QA_USER_DATA) return false;
+  return true;
+}
+
+async function readRegistryValue(name, app) {
+  if (process.platform !== 'win32' || registryDisabled(app)) return '';
   try {
     const { stdout } = await execFileAsync('reg.exe', ['query', 'HKCU\\Software\\DirectorTheater', '/v', name], { windowsHide: true, encoding: 'utf8' });
     return String(stdout).match(new RegExp(`${name}\\s+REG_\\w+\\s+([^\\r\\n]+)`, 'i'))?.[1]?.trim() || '';
@@ -73,8 +83,8 @@ async function readRegistryValue(name) {
   }
 }
 
-async function writeRegistryValue(name, value) {
-  if (process.platform !== 'win32' || !value || process.env.DIRECTOR_THEATER_DISABLE_REGISTRY === '1') return;
+async function writeRegistryValue(name, value, app) {
+  if (process.platform !== 'win32' || !value || registryDisabled(app)) return;
   try {
     await execFileAsync('reg.exe', ['add', 'HKCU\\Software\\DirectorTheater', '/v', name, '/t', 'REG_SZ', '/d', String(value), '/f'], { windowsHide: true, encoding: 'utf8' });
   } catch {
@@ -82,7 +92,7 @@ async function writeRegistryValue(name, value) {
   }
 }
 
-function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
+function createMembershipService({ app, dialog, mainWindow: getMainWindow, getAccountLease = null }) {
   let statePath = '';
   let licensePath = '';
   let publicKeys = [];
@@ -92,33 +102,34 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
   let persistPending = null;
   let lastPersistedAt = 0;
   let registryStartedAtWritten = '';
+  let cachedLicenseSig = null;
+  let cachedBundledVerification = undefined;
+  let cachedStatus = null;
+  let cachedStatusAt = 0;
 
-  async function persist() {
+  function invalidateStatusCache() {
+    cachedLicenseSig = null;
+    cachedStatus = null;
+    cachedStatusAt = 0;
+  }
+
+  async function persist({ syncRegistry = true } = {}) {
     if (persistPending) return persistPending;
-    persistPending = persistState().finally(() => { persistPending = null; });
+    persistPending = persistState({ syncRegistry }).finally(() => { persistPending = null; });
     return persistPending;
   }
 
-  async function persistState() {
+  async function persistState({ syncRegistry = true } = {}) {
     const current = Date.now();
     const previous = Date.parse(state.lastSeenAt || '');
     if (!Number.isFinite(previous) || current > previous) state.lastSeenAt = new Date(current).toISOString();
-    await fs.mkdir(path.dirname(statePath), { recursive: true });
-    const temporaryPath = `${statePath}.${process.pid}.tmp`;
     const snapshot = { ...state };
-    await fs.writeFile(temporaryPath, JSON.stringify(snapshot, null, 2), 'utf8');
-    try {
-      await fs.rename(temporaryPath, statePath);
-    } catch (error) {
-      if (!['EEXIST', 'EPERM', 'EACCES'].includes(error?.code)) throw error;
-      await fs.copyFile(temporaryPath, statePath);
-      await fs.unlink(temporaryPath).catch(() => {});
-    }
-    await Promise.all([
-      registryStartedAtWritten === snapshot.startedAt ? Promise.resolve() : writeRegistryValue('TrialStartedAt', snapshot.startedAt),
-      writeRegistryValue('TrialLastSeenAt', snapshot.lastSeenAt)
-    ]);
-    registryStartedAtWritten = snapshot.startedAt;
+    await writeFileAtomically(statePath, JSON.stringify(snapshot, null, 2), 'utf8');
+    const regWork = Promise.all([
+      registryStartedAtWritten === snapshot.startedAt ? Promise.resolve() : writeRegistryValue('TrialStartedAt', snapshot.startedAt, app),
+      writeRegistryValue('TrialLastSeenAt', snapshot.lastSeenAt, app)
+    ]).then(() => { registryStartedAtWritten = snapshot.startedAt; }).catch(() => {});
+    if (syncRegistry) await regWork;
     lastPersistedAt = Date.now();
   }
 
@@ -126,15 +137,25 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
     statePath = path.join(app.getPath('userData'), 'membership.json');
     licensePath = path.join(app.getPath('userData'), 'membership.dtlicense');
     const licensingDir = path.join(__dirname, 'licensing');
-    publicKeys = await Promise.all(['director-theater-public.pem', 'director-theater-public-v013.pem']
-      .map(file => fs.readFile(path.join(licensingDir, file), 'utf8')));
-    // Only permanent-edition packages contain this signed, machine-independent license.
-    // A missing or invalid bundled license leaves the regular membership rules in effect.
-    bundledToken = await fs.readFile(path.join(__dirname, 'licensing', 'bundled-lifetime.dtlicense'), 'utf8').then(value => value.trim()).catch(() => '');
-    machineCode = await createMachineCode();
+    const [loadedKeys, loadedBundled, loadedMachine, storedRaw, registryStartedAt, registryLastSeenAt] = await Promise.all([
+      Promise.all(['director-theater-public.pem', 'director-theater-public-v013.pem']
+        .map(file => fs.readFile(path.join(licensingDir, file), 'utf8'))),
+      fs.readFile(path.join(__dirname, 'licensing', 'bundled-lifetime.dtlicense'), 'utf8').then(value => value.trim()).catch(() => ''),
+      createMachineCode(),
+      fs.readFile(statePath, 'utf8').catch(() => ''),
+      readRegistryValue('TrialStartedAt', app),
+      readRegistryValue('TrialLastSeenAt', app)
+    ]);
+    publicKeys = loadedKeys;
+    bundledToken = loadedBundled;
+    cachedBundledVerification = undefined;
+    machineCode = loadedMachine;
     try {
-      state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+      state = storedRaw ? JSON.parse(storedRaw) : null;
     } catch {
+      state = null;
+    }
+    if (!state || typeof state !== 'object') {
       const startedAt = new Date().toISOString();
       state = {
         schemaVersion: 1,
@@ -144,9 +165,6 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
         lastSeenAt: startedAt
       };
     }
-    const [registryStartedAt, registryLastSeenAt] = await Promise.all([
-      readRegistryValue('TrialStartedAt'), readRegistryValue('TrialLastSeenAt')
-    ]);
     const storedStart = Date.parse(state.startedAt || '');
     const registryStart = Date.parse(registryStartedAt || '');
     if (Number.isFinite(registryStart) && (!Number.isFinite(storedStart) || registryStart < storedStart)) {
@@ -158,51 +176,110 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
     if (Number.isFinite(registryLast) && (!Number.isFinite(storedLast) || registryLast > storedLast)) {
       state.lastSeenAt = new Date(registryLast).toISOString();
     }
-    await persist();
+    invalidateStatusCache();
+    // Write membership.json now; mirror HKCU registry asynchronously so startup never stalls on reg.exe.
+    await persist({ syncRegistry: false });
     return status();
   }
 
-  async function readToken() {
+  async function readTokenWithMeta() {
     try {
-      return (await fs.readFile(licensePath, 'utf8')).trim();
+      const stat = await fs.stat(licensePath);
+      const stamp = `${stat.mtimeMs}:${stat.size}`;
+      if (cachedLicenseSig && cachedLicenseSig.stamp === stamp) {
+        return { token: cachedLicenseSig.token, changed: false };
+      }
+      const token = (await fs.readFile(licensePath, 'utf8')).trim();
+      cachedLicenseSig = { stamp, token };
+      return { token, changed: true };
     } catch {
-      return '';
+      const changed = Boolean(cachedLicenseSig && cachedLicenseSig.token);
+      cachedLicenseSig = { stamp: 'missing', token: '' };
+      return { token: '', changed };
     }
   }
 
   async function status() {
     if (!state) await init();
-    const token = await readToken();
-    let result = resolveMembership({ trial: state, token, publicKey: publicKeys, machineCode });
-    const bundledVerification = bundledToken && verifyLicenseToken(bundledToken, publicKeys, machineCode);
+    const nowMs = Date.now();
+    const { token, changed } = await readTokenWithMeta();
+    const lastSeenAtMs = Date.parse(state.lastSeenAt || '');
+    const clockValid = !Number.isFinite(lastSeenAtMs) || nowMs >= lastSeenAtMs;
+    const cacheValid = !changed && cachedStatus && clockValid && (nowMs - cachedStatusAt) < 5000
+      && (!cachedStatus.expiresAt || nowMs < Date.parse(cachedStatus.expiresAt));
+    if (cacheValid) {
+      if (!Number.isFinite(lastSeenAtMs) || nowMs > lastSeenAtMs) {
+        state.lastSeenAt = new Date(nowMs).toISOString();
+        if (nowMs - lastPersistedAt >= 60000) void persist({ syncRegistry: false });
+      }
+      return { ...cachedStatus };
+    }
+    let result = resolveMembership({ trial: state, token, publicKey: publicKeys, machineCode, now: nowMs });
+    if (cachedBundledVerification === undefined) {
+      cachedBundledVerification = bundledToken ? verifyLicenseToken(bundledToken, publicKeys, machineCode, nowMs) : null;
+    }
+    const bundledVerification = cachedBundledVerification;
     if (bundledVerification?.valid && bundledVerification.plan.id === 'lifetime' && bundledVerification.payload.machineCode === '*') {
       if (!result.active || !result.permanent) {
         result = {
-          ...resolveMembership({ trial: state, token: bundledToken, publicKey: publicKeys, machineCode }),
+          ...resolveMembership({ trial: state, token: bundledToken, publicKey: publicKeys, machineCode, now: nowMs }),
           source: 'bundled-license',
           priceLabel: '随安装包附带 · 永久'
         };
       }
       result.bundledEdition = true;
     }
-    const nowMs = Date.now();
-    const lastSeenAtMs = Date.parse(state.lastSeenAt || '');
-    // All signatures, expiration and rollback checks still run on every call.
-    // Coalesce the persistence heartbeat instead of launching reg.exe twice
-    // for each protected IPC call (and racing on the same .tmp file).
+    // Check signed DT2 account lease when available (if no permanent/active DT1 overrides it).
+    let activeLease = null;
+    if (typeof getAccountLease === 'function') {
+      try {
+        const lease = await getAccountLease(nowMs);
+        if (lease?.valid) {
+          activeLease = lease;
+          if (!result.active || result.plan === 'free') {
+            result = {
+              ...result,
+              plan: lease.plan.id,
+              planLabel: lease.plan.label,
+              active: true,
+              canEdit: true,
+              canUseBuiltinTemplates: Boolean(lease.entitlements?.capabilities?.builtinTemplates),
+              permanent: !lease.planExpiresAt,
+              expiresAt: lease.planExpiresAt,
+              remainingDays: lease.planRemainingDays,
+              source: 'account-lease',
+              memberName: lease.accountLabel || '在线账号会员',
+              leaseExpiresAt: lease.leaseExpiresAt,
+              leaseRemainingDays: lease.leaseRemainingDays,
+              graceWarning: Boolean(lease.graceWarning),
+              reason: ''
+            };
+          }
+        }
+      } catch { /* Offline or unreadable lease falls back cleanly to local DT1/trial state */ }
+    }
+    const entitlements = activeLease?.entitlements || resolveEntitlements({
+      plan: result.plan,
+      active: Boolean(result.active && result.canEdit),
+      customFlags: { builtinTemplates: Boolean(result.canUseBuiltinTemplates) }
+    });
     if (!Number.isFinite(lastSeenAtMs) || nowMs > lastSeenAtMs) {
       state.lastSeenAt = new Date(nowMs).toISOString();
-      if (nowMs - lastPersistedAt >= 60000) await persist();
+      if (nowMs - lastPersistedAt >= 60000) await persist({ syncRegistry: false });
       else if (persistPending) await persistPending;
     }
     const builtinTemplatesAvailable = listBuiltinTemplates().length > 0;
-    return {
+    const output = {
       ...result,
+      entitlements,
       builtinTemplatesAvailable,
       canUseBuiltinTemplates: result.canUseBuiltinTemplates && builtinTemplatesAvailable,
       plans: PLANS,
       version: app.getVersion?.() || require('../package.json').version
     };
+    cachedStatus = output;
+    cachedStatusAt = nowMs;
+    return { ...output };
   }
 
   async function activateToken(token) {
@@ -210,8 +287,8 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
     if (!compact) throw new Error('没有检测到有效的激活码。');
     const verification = verifyLicenseToken(compact, publicKeys, machineCode);
     if (!verification.valid) throw new Error(verification.reason || '授权无法激活。');
-    await fs.mkdir(path.dirname(licensePath), { recursive: true });
-    await fs.writeFile(licensePath, compact, 'utf8');
+    await writeFileAtomically(licensePath, compact, 'utf8');
+    invalidateStatusCache();
     return status();
   }
 
@@ -317,6 +394,7 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
 
   async function removeLicense() {
     if (fsSync.existsSync(licensePath)) await fs.unlink(licensePath);
+    invalidateStatusCache();
     return status();
   }
 
@@ -344,7 +422,10 @@ function createMembershipService({ app, dialog, mainWindow: getMainWindow }) {
   return {
     init, status, activateToken, importLicense, removeLicense,
     localAdminStatus, adminIssueLicense, adminSelfActivate, adminSaveLicenseFile,
-    assertCanEdit, assertCanUseBuiltinTemplates, machineCode: () => machineCode
+    assertCanEdit, assertCanUseBuiltinTemplates,
+    invalidateCache: invalidateStatusCache,
+    publicKeys: () => [...publicKeys],
+    machineCode: () => machineCode
   };
 }
 

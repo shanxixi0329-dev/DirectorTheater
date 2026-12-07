@@ -463,7 +463,7 @@ html[data-theme] .director-page .director-next.card p {
   height: 100%;
   border-radius: 999px;
   background: var(--studio-emerald, var(--green));
-  transition: width 260ms ease;
+  transition: opacity var(--motion-state, 200ms) var(--motion-ease-out, ease);
 }
 
 .director-next.card > .button {

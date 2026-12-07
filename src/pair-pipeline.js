@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const core = require('./ai-core');
+const { writeFileAtomically } = require('./atomic-fs');
 const VERSION = 'separate-documents-v1';
 const hash = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
 const label = (stage) => stage === 'shotlist' ? '分镜' : '提示词';
@@ -56,10 +57,7 @@ async function runPairPipeline({ project, episodes, config, signal, fresh, range
     }
     checkpoint.range = range;
     checkpoint.at = new Date().toISOString();
-    await fs.mkdir(path.dirname(checkpointPath), { recursive: true });
-    const temp = `${checkpointPath}.${process.pid}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(checkpoint, null, 2), 'utf8');
-    await fs.rename(temp, checkpointPath);
+    await writeFileAtomically(checkpointPath, JSON.stringify(checkpoint, null, 2), 'utf8');
   };
   const failures = [];
   await persist();
@@ -119,7 +117,7 @@ async function runPairPipeline({ project, episodes, config, signal, fresh, range
             { role: 'user', content: `这份${label(stage)}需要修正：${verdict.problems.join('；')}。依据原始输入修正这些明确问题，保留正确内容，返回修订后的一份完整${label(stage)}，以整份替换草稿。不要追加第二份文档，不要输出另一阶段的成品。完整结束后输出 <<<AIGC_FINAL_DONE>>>。` }
           ];
           if (attempt) emit({ type: 'stage-repair', kind: 'pair', stage, episodeNumber, problems: verdict.problems });
-          result = await complete({ stage, episodeNumber, messages: requestMessages, input, signal,
+          result = await complete({ stage, episodeNumber, messages: requestMessages, input, isRepair: attempt > 0, signal,
             onDelta: (text, meta = {}) => emit({ ...meta, type: 'delta', kind: 'pair', stage, episodeNumber,
               stream: meta.type === 'reasoning' ? 'reasoning' : 'content', text }),
             onEvent: event => emit({ ...event, kind: 'pair', pipelineStage: stage, episodeNumber }) });

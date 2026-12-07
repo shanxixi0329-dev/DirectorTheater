@@ -1,4 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, powerSaveBlocker, clipboard, screen, Menu, safeStorage, protocol } = require('electron');
+const { writeFileAtomically } = require('./atomic-fs');
+const { mergeProject } = require('./workspace-sync');
 const { createLocalSecrets } = require('./local-secrets');
 const productionService = require('./production').createService();
 const executionJournal = require('./execution-journal').createJournal();
@@ -111,6 +113,7 @@ const { createDirectorService } = require('./director-service');
 const { createAssistantService } = require('./assistant-service');
 const htmlLibrary = createHtmlLibrary();
 const { createMembershipService } = require('./membership-service');
+const { createAccountService } = require('./account-service');
 const { setCustomTemplateDir, listBuiltinTemplates, builtinTemplateById, builtinDefaults, decryptTemplateFile, readBuiltinTemplate, saveCustomBuiltinTemplate, resetCustomBuiltinTemplate, materializeBuiltinTemplate } = require('./template-library');
 const path = require('path');
 const fsSync = require('fs');
@@ -128,7 +131,7 @@ const documentChecks = require('./document-checks');
 let mainWindow;
 let workspaceWindows;
 const windowTaskCounts = new Map();
-const windowTaskChannels = new Set(['chatgpt:execute', 'workflow:execute', 'ai:batch', 'automation:run', 'quality:check', 'quality:propose', 'director:propose', 'assistant:ask', 'documents:replace-project-text', 'documents:undo-replacement', 'asset-batch:run', 'codex-queue:prepare']);
+const windowTaskChannels = new Set(['chatgpt:execute', 'workflow:execute', 'ai:batch', 'automation:run', 'quality:check', 'quality:propose', 'director:propose', 'assistant:ask', 'documents:replace-project-text', 'documents:undo-replacement', 'asset-batch:run', 'codex-queue:prepare', 'project-screening:start']);
 const ipcWindowContext = new (require('node:async_hooks').AsyncLocalStorage)();
 const activeWorkspaceWindow = () => workspaceWindows?.get(ipcWindowContext.getStore()?.sender)?.win || mainWindow;
 const broadcastWorkspace = (channel, payload, except) => workspaceWindows?.broadcast(channel, payload, except);
@@ -140,6 +143,8 @@ const projectScreening = createProjectScreening({
   readDocument: readTextDocument,
   writeAtomic: writeFileAtomically,
   openPath: file => shell.openPath(file),
+  encodeSecret: value => localSecrets.encodeSecret(value),
+  decodeSecret: value => localSecrets.decodeSecret(value),
   onChanged: () => broadcastWorkspace('workspace:changed', { type: 'project-screening' })
 });
 function sendWorkspaceTaskEvent(channel, event) {
@@ -158,21 +163,25 @@ const workspaceSync = require('./workspace-service').createWorkspaceService({
 let chatGptWindow;
 let chromeMcpClient;
 let activeAiWork = 0;
-let apiBatchController = null;
-let apiBatchEvents = [];
 let powerSaveBlockerId = null;
 let lastChatGptConversationStartedAt = 0;
 let chatGptBackoffUntil = 0;
 let storePath;
 let projectStore;
 let store = { projects: [] };
+const projectDiskSnapshots = new Map();
+let pendingStoreSave = Promise.resolve();
+function serializeStorePersist() {
+  pendingStoreSave = pendingStoreSave.catch(() => {}).then(() => persistStore());
+  return pendingStoreSave;
+}
 const projectWrites = require('./project-write-queue').createProjectWriteQueue({
   key: normalizedPath,
   write: project => writeProject(project, { ensureFolders: false, updateTimestamp: false }),
   onStatus: event => {
     if (event.status === 'saved' && store.pendingProjectWrites?.[normalizedPath(event.projectPath)] === event.updatedAt) {
       delete store.pendingProjectWrites[normalizedPath(event.projectPath)];
-      void persistStore().catch(error => runtimeSupport.record('project-index-save-error', { message: error.message }));
+      void serializeStorePersist().catch(error => runtimeSupport.record('project-index-save-error', { message: error.message }));
     }
     broadcastWorkspace('projects:write-status', event);
   }
@@ -198,7 +207,18 @@ const isolatedUserData = process.env.DIRECTOR_THEATER_QA_USER_DATA || process.en
 if (isolatedUserData) app.setPath('userData', path.resolve(isolatedUserData));
 setCustomTemplateDir(path.join(app.getPath('userData'), 'custom-builtin-templates'));
 const runtimeSupport = require('./runtime-support').createRuntimeSupport(app);
-const membershipService = createMembershipService({ app, dialog, mainWindow: () => mainWindow });
+let accountService = null;
+const membershipService = createMembershipService({
+  app, dialog, mainWindow: () => mainWindow,
+  getAccountLease: nowMs => accountService?.getVerifiedLease?.(nowMs)
+});
+accountService = createAccountService({
+  userData: () => app.getPath('userData'),
+  encodeSecret: v => localSecrets.encodeSecret(v),
+  decodeSecret: v => localSecrets.decodeSecret(v),
+  getMachineCode: () => membershipService.machineCode(),
+  getPublicKeys: () => membershipService.publicKeys()
+});
 const smokeMode = process.argv.includes('--smoke');
 const uploadSmokeMode = process.argv.includes('--upload-smoke') || process.env.AI_DIRECTOR_UPLOAD_SMOKE === '1';
 if (smokeMode || uploadSmokeMode || runtimeSupport.compatGpu) app.disableHardwareAcceleration();
@@ -907,39 +927,7 @@ async function ensureDirectory(directory) {
 }
 
 // Keep every editable project file recoverable if the app, the network share,
-// or Windows interrupts a save.  The temporary file lives beside the target so
-// the final rename stays on the same volume and is atomic where the filesystem
-// supports it (including normal NTFS and most shared drives).
-async function writeFileAtomically(filePath, content, options) {
-  const directory = path.dirname(filePath);
-  await ensureDirectory(directory);
-  const temporaryPath = path.join(
-    directory,
-    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
-  );
-  let committed = false;
-  try {
-    await fs.writeFile(temporaryPath, content, options);
-    let lastError;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        await fs.rename(temporaryPath, filePath);
-        committed = true;
-        return;
-      } catch (error) {
-        lastError = error;
-        // Word, Explorer preview, and a sync client may briefly hold a file.
-        // A short retry avoids reporting a false save failure without risking a
-        // delete-and-rewrite of the original file.
-        if (!['EACCES', 'EBUSY', 'EPERM'].includes(error?.code) || attempt === 2) break;
-        await new Promise((resolve) => setTimeout(resolve, 180 * (attempt + 1)));
-      }
-    }
-    throw lastError || new Error('文件替换失败。');
-  } finally {
-    if (!committed) await fs.unlink(temporaryPath).catch(() => {});
-  }
-}
+// Atomic file writes now use shared src/atomic-fs.js (with fd.sync + Windows EBUSY/EPERM retry).
 
 // Episode documents live in the project folder and local checks are recomputed
 // in a background worker on load/tab-switch; keeping per-episode copies of
@@ -968,8 +956,9 @@ async function initStore() {
 const membershipProtectedChannels = new Set([
   'automation:run', 'automation:preview', 'quality:check', 'quality:propose', 'quality:apply', 'quality:undo',
   'production:execute', 'workflow:batch-state', 'production:act',
-  'projects:create', 'projects:rescan', 'projects:save',
-  'source:import', 'documents:save', 'documents:export-word', 'documents:replace-project-text',
+  'projects:create', 'projects:rescan', 'projects:save', 'projects:forget',
+  'source:import', 'documents:save', 'documents:export-word', 'documents:replace-project-text', 'documents:undo-replacement',
+  'director:save', 'director:apply', 'director:restore', 'director:propose', 'director:choose-image', 'assistant:ask',
   'assets:add', 'assets:organize-role', 'assets:import-manifest', 'assets:bind-root', 'assets:unbind-root', 'rules:import', 'rules:save-prompt-template',
   'rules:save-settings', 'references:import', 'episodes:finalize-output', 'episodes:discard-revisions',
   'tasks:prepare', 'batches:preview', 'workflow:prepare', 'workflow:execute', 'workflow:choose-template', 'templates:save', 'templates:reset',
@@ -1013,7 +1002,22 @@ function workflowUsesBuiltinTemplate(project, payload = {}) {
 }
 
 async function persistStore() {
-  await projectStore.save(store);
+  const slimProjects = (store.projects || []).map(p => {
+    if (!p || typeof p !== 'object') return p;
+    const copy = { ...p };
+    for (const kind of ['source', 'outline', 'script', 'shotlist', 'storyboard']) {
+      if (copy[kind] && typeof copy[kind] === 'object' && Object.prototype.hasOwnProperty.call(copy[kind], 'content')) {
+        const { content: _drop, ...rest } = copy[kind];
+        copy[kind] = rest;
+      }
+    }
+    return copy;
+  });
+  await projectStore.save({ ...store, projects: slimProjects });
+}
+
+function sha256Text(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
 }
 
 async function writeProject(project, { ensureFolders = true, updateTimestamp = true } = {}) {
@@ -1024,8 +1028,6 @@ async function writeProject(project, { ensureFolders = true, updateTimestamp = t
   project.documentFormats = normalizeDocumentFormats(project.documentFormats);
   project.projectPath = path.resolve(project.projectPath);
   project.folders = makeFolderMap(project.projectPath);
-  // Adoption/creation builds the workspace. Ordinary saves only need the state
-  // directory, which the atomic writer creates if it is missing.
   if (ensureFolders) {
     await ensureDirectory(project.projectPath);
     for (const folder of Object.values(project.folders)) await ensureDirectory(folder);
@@ -1036,8 +1038,36 @@ async function writeProject(project, { ensureFolders = true, updateTimestamp = t
     }
   }
   await localSecrets.saveProjectSecrets(project);
-  const projectToPersist = localSecrets.stripProjectSecrets(project);
-  await writeFileAtomically(path.join(project.folders.state, 'project.json'), JSON.stringify(projectToPersist, null, 2), 'utf8');
+  let projectToPersist = localSecrets.stripProjectSecrets(project);
+  const projectJsonPath = path.join(project.folders.state, 'project.json');
+  const key = normalizedPath(project.projectPath);
+  const known = projectDiskSnapshots.get(key);
+  if (known) {
+    try {
+      const diskRaw = await fs.readFile(projectJsonPath, 'utf8');
+      const diskHash = sha256Text(diskRaw);
+      if (diskHash !== known.hash) {
+        const diskProject = stripEpisodeDocumentText(JSON.parse(diskRaw.replace(/^\uFEFF/, '')));
+        relocateProjectReferences(diskProject, diskProject.projectPath, project.projectPath);
+        try {
+          projectToPersist = localSecrets.stripProjectSecrets(mergeProject(known.project, projectToPersist, diskProject));
+          runtimeSupport.record('project-json-external-merge', { projectPath: project.projectPath });
+        } catch (mergeErr) {
+          runtimeSupport.record('project-json-external-conflict', { projectPath: project.projectPath, message: mergeErr?.message || String(mergeErr) });
+          broadcastWorkspace('projects:notice', {
+            projectPath: project.projectPath,
+            level: 'warning',
+            message: '检测到共享目录 project.json 被其他设备更新，已自动合并最新记录（如有冲突请核对项目设置）。'
+          });
+        }
+      }
+    } catch (readErr) {
+      if (readErr?.code !== 'ENOENT') runtimeSupport.record('project-json-precheck-warn', { message: readErr?.message || String(readErr) });
+    }
+  }
+  const serialized = JSON.stringify(projectToPersist, null, 2);
+  await writeFileAtomically(projectJsonPath, serialized, 'utf8');
+  projectDiskSnapshots.set(key, { hash: sha256Text(serialized), project: structuredClone(projectToPersist) });
   projectSessions.invalidate(project.projectPath);
 }
 
@@ -1054,6 +1084,7 @@ async function hydrateProject(project) {
       raw = await fs.readFile(candidate, 'utf8');
       const diskProject = stripEpisodeDocumentText(JSON.parse(raw.replace(/^\uFEFF/, '')));
       relocateProjectReferences(diskProject, diskProject.projectPath, selectedProjectPath);
+      projectDiskSnapshots.set(normalizedPath(selectedProjectPath), { hash: sha256Text(raw), project: structuredClone(diskProject) });
       // A copied .ai-director folder may still contain the previous computer's
       // drive path. The folder that was selected in the app is always the
       // source of truth, especially for shared drives.
@@ -1619,7 +1650,7 @@ async function runProjectSmokeChecks(project) {
     throw new Error('Script task prompt did not include the selected outline.');
   }
   if (documents.storyboard) {
-    const checks = validateStoryboard(documents.storyboard.content, documents.script?.content || '', documents.shotlist?.content || '');
+    const checks = documentChecks.validateStoryboard(documents.storyboard.content, documents.script?.content || '', documents.shotlist?.content || '');
     if (!Array.isArray(checks) || !checks.length) throw new Error('Storyboard check did not return a result.');
   }
   console.log('Project-folder scan passed: ' + project.source.files.length + ' source files found; episode range ' + project.season.startEpisode + '-' + project.season.endEpisode + '; episode ' + episodeNumber + ' document workflow checked.');
@@ -1700,29 +1731,36 @@ async function openProjectFolder(projectPath) {
   return project;
 }
 
+async function statWithTimeout(targetPath, timeoutMs = 2000) {
+  return Promise.race([
+    fs.stat(targetPath),
+    new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })), timeoutMs))
+  ]);
+}
+
 async function listProjects() {
   const projectsByPath = new Map();
-  for (const storedProject of store.projects) {
-    const projectPath = String(storedProject?.projectPath || '').trim();
-    if (!projectPath) continue;
-    let stat;
+  const entries = (store.projects || []).filter(p => String(p?.projectPath || '').trim());
+  const checks = await Promise.allSettled(entries.map(async (storedProject) => {
+    const resolved = path.resolve(String(storedProject.projectPath).trim());
     try {
-      stat = await fs.stat(path.resolve(projectPath));
+      const stat = await statWithTimeout(resolved, 2000);
+      if (!stat.isDirectory()) return { storedProject, resolved, ok: false };
+      return { storedProject, resolved, ok: true };
     } catch {
-      // A removable/shared drive may only be temporarily unavailable. Keep
-      // its identity and recent entry so reconnecting restores the project.
-      projectsByPath.set(normalizedPath(projectPath), { ...storedProject, unavailable: true });
+      return { storedProject, resolved, ok: false };
+    }
+  }));
+  for (const outcome of checks) {
+    if (outcome.status !== 'fulfilled') continue;
+    const { storedProject, resolved, ok } = outcome.value;
+    const key = normalizedPath(resolved);
+    if (!ok) {
+      projectsByPath.set(key, { ...storedProject, unavailable: true });
       continue;
     }
-    if (!stat.isDirectory()) {
-      projectsByPath.set(normalizedPath(projectPath), { ...storedProject, unavailable: true });
-      continue;
-    }
-    // Recent entries need names and paths, not every project's full script.
-    // Hydrate only the project the user actually opens.
-    const scanned = { ...storedProject, projectPath: path.resolve(projectPath) };
+    const scanned = { ...storedProject, projectPath: resolved };
     delete scanned.unavailable;
-    const key = normalizedPath(scanned.projectPath);
     const previous = projectsByPath.get(key);
     if (!previous || new Date(scanned.updatedAt).getTime() >= new Date(previous.updatedAt).getTime()) projectsByPath.set(key, scanned);
   }
@@ -1750,485 +1788,8 @@ async function forgetProjects(ids) {
   return { removed: removed.length, projects: [...store.projects].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).map(recentProject) };
 }
 
-function checkResult(level, title, detail, group = null, shot = null) {
-  return { id: uid(), level, title, detail, group, shot };
-}
-
-function extractGroups(content) {
-  // 同时兼容“镜头1-4”和“镜头257-1-07—257-1-13”两种项目编号。
-  const header = /第\s*(\d+)\s*组\s*[（(]\s*镜头\s*(\d+(?:\s*-\s*\d+)*)\s*[-—–]\s*(\d+(?:\s*-\s*\d+)*)\s*[，,]\s*总时长(?:约)?\s*(\d+)\s*秒\s*[）)]/g;
-  const matches = [...content.matchAll(header)];
-  return matches.map((match, index) => ({
-    number: Number(match[1]),
-    firstShot: match[2].replace(/\s+/g, ''),
-    lastShot: match[3].replace(/\s+/g, ''),
-    duration: Number(match[4]),
-    raw: content.slice(match.index, matches[index + 1]?.index ?? content.length)
-  }));
-}
-
-function extractShots(group) {
-  const pattern = /镜头\s*(\d+(?:\s*-\s*\d+)*)\s*[：:]\s*\[\s*(\d+)\s*秒\s*[-—–]\s*(\d+)\s*秒\s*\]([\s\S]*?)(?=镜头\s*\d+(?:\s*-\s*\d+)*\s*[：:]\s*\[|$)/g;
-  return [...group.raw.matchAll(pattern)].map((match) => ({
-    number: match[1].replace(/\s+/g, ''),
-    start: Number(match[2]),
-    end: Number(match[3]),
-    text: match[0]
-  }));
-}
-
-function chineseCharacters(text) {
-  return (text.match(/[\u3400-\u9fff]/g) || []).length;
-}
-
-function normalizeTagName(value = '') {
-  return String(value)
-    .replace(/\s+/g, '')
-    .replace(/(?:的)?(?:参考)?(?:角色|人物|场景|道具|空间结构)$/u, '')
-    .trim();
-}
-
-function extractAtTags(text, knownTags = []) {
-  const known = [...new Set(knownTags.map(normalizeTagName).filter(Boolean))].sort((a, b) => b.length - a.length);
-  const tags = [];
-  const pattern = /@\[([^\]\r\n]+)\]|@([^\s@[\]{}<>"'`，。；：、,.!?！？;:()（）]+)/g;
-  for (const match of text.matchAll(pattern)) {
-    const raw = normalizeTagName(match[1] || match[2]);
-    if (!raw) continue;
-    const resolved = known.find((tag) => raw.startsWith(tag)) || raw;
-    tags.push(resolved);
-  }
-  return tags;
-}
-
-function sectionHeaderMatch(content, title) {
-  const escapedTitle = String(title).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|\\n)\\s*(?:#{1,6}\\s*)?${escapedTitle}\\s*(?:(?:[：:]\\s*)|(?=\\r?$))`, 'm').exec(String(content));
-}
-
-function extractReferenceMaterial(groupRaw) {
-  const referenceHeader = sectionHeaderMatch(groupRaw, '参考素材');
-  if (!referenceHeader) return '';
-  const contentStart = referenceHeader.index + referenceHeader[0].length;
-  const sequenceHeader = sectionHeaderMatch(groupRaw.slice(contentStart), '分镜序列');
-  const contentEnd = sequenceHeader ? contentStart + sequenceHeader.index : groupRaw.length;
-  return groupRaw.slice(contentStart, contentEnd);
-}
-
-function extractStoryboardSequence(groupRaw) {
-  const sequenceHeader = sectionHeaderMatch(groupRaw, '分镜序列');
-  if (!sequenceHeader) return '';
-  const contentStart = sequenceHeader.index + sequenceHeader[0].length;
-  const remaining = groupRaw.slice(contentStart);
-  // The final group is followed by whole-episode sections. They are summaries,
-  // not shots, and must never participate in material or dialogue checking.
-  const afterSequenceHeader = /(?:^|\n)\s*(?:#{1,6}\s*)?(?:【\s*)?(?:台词整合|台词文稿匹配|统一风格与约束|实际总时长|分镜组数)(?:\s*】)?\s*(?:[：:]|$)/m.exec(remaining);
-  const contentEnd = afterSequenceHeader ? contentStart + afterSequenceHeader.index : groupRaw.length;
-  return groupRaw.slice(contentStart, contentEnd);
-}
-
-function extractCheckableStoryboardContent(content) {
-  const raw = String(content || '');
-  // “台词整合” and the matching table are delivery summaries. Everything from
-  // the first summary heading to EOF is deliberately outside the checker.
-  const summaryHeader = /(?:^|\n)\s*(?:#{1,6}\s*)?(?:【\s*)?(?:台词整合|台词文稿匹配)(?:\s*】)?\s*(?:[：:]|$)/m.exec(raw);
-  return summaryHeader ? raw.slice(0, summaryHeader.index) : raw;
-}
-
-function extractDialogueMarkers(text) {
-  return [...new Set([...String(text).matchAll(/[（(]\s*(V\.O\.|O\.S\.)\s*[）)]/gi)].map((match) => match[1].toUpperCase()))];
-}
-
-function normalizeSpeakerName(value = '') {
-  return normalizeTagName(String(value)
-    .replace(/\*\*/g, '')
-    .replace(/[【】\[\]]/g, '')
-    .replace(/[（(][^）)]*[）)]/g, '')
-    .replace(/^@\[/, '')
-    .replace(/^@/, '')
-    .replace(/\]$/g, '')
-    .trim());
-}
-
-function isScriptSceneHeading(line = '') {
-  // 剧本从“162-1”或“1-1”这类场景题头开始；前置项目说明中的冒号
-  // 不能被误当作人物对白。
-  return /^\s*\d{1,4}\s*[-—]\s*\d+\s+\S+/.test(String(line));
-}
-
-function isScriptDialogueSpeaker(value = '') {
-  const raw = String(value).replace(/\*\*/g, '').trim();
-  if (!raw || raw.length > 48 || /^△/.test(raw)) return false;
-  if (/^(?:【\s*)?(?:音效|字幕|制作说明|画面|动作|场景题头|对白|专业术语)(?:\s*】)?/.test(raw)) return false;
-  const name = normalizeSpeakerName(raw);
-  if (!name || name.length > 16) return false;
-  if (!/^[\u3400-\u9fffA-Za-z0-9·\-]+$/.test(name)) return false;
-  return !/^(镜头|声音|参考素材|分镜序列|任务类型|实际总时长|分镜组数|目标总时长|目标时长|总时长|时长|出场人物|人物|场景|画面|字幕|音效|AI生成模型|第\s*\d+\s*(?:集|话|章))/.test(name);
-}
-
-function normalizeDialogueText(text) {
-  return String(text)
-    .replace(/[（(][^）)]*[）)]/g, '')
-    .replace(/【[^】]*】/g, '')
-    .replace(/[“”"'`]/g, '')
-    .replace(/[\s，。！？、；：,.!?;:]/g, '')
-    .trim();
-}
-
-function extractScriptDialogues(content, { excludeRecap = false } = {}) {
-  const dialogues = [];
-  let insideScene = false;
-  let includeScene = true;
-  for (const [lineIndex, line] of String(content).split(/\r?\n/).entries()) {
-    if (isScriptSceneHeading(line)) {
-      insideScene = true;
-      includeScene = !excludeRecap || !/^\s*0\s*[-—]\s*\d+\s+\S+/.test(line);
-      continue;
-    }
-    if (!insideScene || !includeScene) continue;
-    if (/^\s*△/.test(line)) continue;
-    if (/^\s*【\s*AI生成模型\s*[：:]/.test(line)) continue;
-    if (/^\s*第\s*\d+\s*(?:集|话|章)\s*[：:]/.test(line)) continue;
-    if (/^\s*(?:目标)?总时长\s*[：:]/.test(line)) continue;
-    const match = line.match(/^\s*(?:\*\*)?(.{1,32}?)(?:\*\*)?[：:]\s*(.+?)\s*$/);
-    if (!match) continue;
-    const speaker = match[1].replace(/\*\*/g, '').trim();
-    if (!isScriptDialogueSpeaker(speaker)) continue;
-    const raw = match[2].replace(/【[^】]*】/g, '').trim();
-    const spoken = raw.replace(/[（(][^）)]*[）)]/g, '').trim();
-    const normalized = normalizeDialogueText(spoken);
-    if (normalized.length < 2) continue;
-    dialogues.push({ speaker, speakerName: normalizeSpeakerName(speaker), raw, spoken, normalized, markers: extractDialogueMarkers(speaker + ' ' + raw), line: lineIndex + 1 });
-  }
-  return dialogues;
-}
-
-function normalizeOriginalDialogueText(text = '') {
-  return normalizeDialogueText(text).replace(/[…—－]/g, '');
-}
-
-function extractSourceDialogues(content = '') {
-  const dialogues = [];
-  const pattern = /“([^”\r\n]{1,800})”|「([^」\r\n]{1,800})」/g;
-  for (const match of String(content).matchAll(pattern)) {
-    const spoken = String(match[1] || match[2] || '').trim();
-    const normalized = normalizeOriginalDialogueText(spoken);
-    if (normalized.length >= 2) dialogues.push({ spoken, normalized });
-  }
-  return dialogues;
-}
-
-function validateScriptDialogueFidelity(script = '', source = '') {
-  return require('./document-checks').validateScriptDialogueFidelity(script, source);
-}
-
-function normalizeStoryboardSpeakerTag(value = '') {
-  return normalizeSpeakerName(String(value)
-    // 兼容“@人物使用音频说”“@人物开口说”等没有空格的 Seedance 写法。
-    .replace(/(?:使用)?(?:音频|音色|声线|配音)[^，。；：{}]*/g, '')
-    .replace(/(?:开口|继续|开始|随后|随即)?(?:说|发声|画外音)[^，。；：{}]*/g, '')
-    .replace(/(?:正在)?(?:说话|讲话)[^，。；：{}]*/g, ''));
-}
-
-function extractStoryboardSpeaker(context, knownSpeakers = []) {
-  const source = String(context || '');
-  const known = [...new Set(knownSpeakers.map(normalizeSpeakerName).filter(Boolean))];
-  // Seedance 的发声写法既可能是“开口说”，也可能是“画外音”。取最后一个
-  // 发声提示之前的同一句片段，避免把画面里最后出现的道具或人物当作说话人。
-  const cues = [...source.matchAll(/(?:开口|继续)?说|画外音/g)];
-  const cue = cues.at(-1);
-  const beforeSpeech = source.slice(0, cue ? cue.index : source.length);
-  const recent = beforeSpeech.slice(-220);
-  const clauseStart = Math.max(recent.lastIndexOf('，'), recent.lastIndexOf('。'), recent.lastIndexOf('；'), recent.lastIndexOf('：')) + 1;
-  const clauseTags = extractAtTags(recent.slice(clauseStart), known).map(normalizeStoryboardSpeakerTag).filter(Boolean);
-  // 在“@[江娟]指着@[鸡汤砂锅]开口说”这类结构中，发声子句里的第一个
-  // @ 标签才是人物；最后一个标签可能只是道具或场景。优先按剧本已知人物名消歧。
-  const knownSpeaker = clauseTags.find((tag) => known.includes(tag));
-  if (knownSpeaker) return knownSpeaker;
-  return clauseTags[0] || extractAtTags(recent, known).map(normalizeStoryboardSpeakerTag).filter(Boolean).at(-1) || '';
-}
-
-function extractStoryboardDialogues(content, knownSpeakers = []) {
-  const dialogues = [];
-  const pattern = /\{([^}\r\n]*)\}/g;
-  for (const group of extractGroups(content)) {
-    const sequence = extractStoryboardSequence(group.raw);
-    for (const match of sequence.matchAll(pattern)) {
-      const shotStart = Math.max(0, sequence.lastIndexOf('镜头', match.index));
-      const context = sequence.slice(shotStart, match.index);
-      const spoken = match[1].trim();
-      const normalized = normalizeDialogueText(spoken);
-      if (normalized.length < 2) continue;
-      const speakerName = extractStoryboardSpeaker(context, knownSpeakers);
-      const shot = context.match(/镜头\s*(\d+(?:\s*-\s*\d+)*)\s*[：:]/)?.[1]?.replace(/\s+/g, '') || null;
-      dialogues.push({ spoken, normalized, speakerName, markers: extractDialogueMarkers(context), index: match.index, group: group.number, shot });
-    }
-  }
-  return dialogues;
-}
-
-function speakerCompatible(scriptDialogue, storyboardDialogue) {
-  const scriptSpeaker = normalizeSpeakerName(scriptDialogue?.speakerName || scriptDialogue?.speaker);
-  const storyboardSpeaker = normalizeSpeakerName(storyboardDialogue?.speakerName || '');
-  // 台词核对必须同时对上人物。提示词缺少发声人物、或由其他人物说出，
-  // 都属于“提示词台词与剧本不一致”，不能当作已复刻。
-  return Boolean(scriptSpeaker && storyboardSpeaker && scriptSpeaker === storyboardSpeaker);
-}
-
-function isLikelyDialogueVariant(first = '', second = '') {
-  const left = String(first);
-  const right = String(second);
-  const shorter = Math.min(left.length, right.length);
-  if (shorter < 3) return false;
-  let prefix = 0;
-  while (prefix < shorter && left[prefix] === right[prefix]) prefix += 1;
-  let suffix = 0;
-  while (suffix < shorter - prefix && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix += 1;
-  // 只把文本主体明显相同、但有少量改字/漏字的同一句定位为“不一致”。
-  // 完全不同的台词不会被强行配对，仍按“缺少人物台词”处理。
-  return prefix >= 2 && (prefix + suffix) / shorter >= 0.5;
-}
-
-function findStoryboardDialogueCoverage(scriptDialogue, storyboardDialogues) {
-  const target = scriptDialogue.normalized;
-  const compatible = storyboardDialogues.filter((item) => speakerCompatible(scriptDialogue, item));
-  const direct = compatible.find((item) => item.normalized === target);
-  if (direct) return { matched: true, items: [direct] };
-
-  // Seedance 可能把同一句台词拆到相邻镜头中：只合并同一发声人的连续片段，
-  // 且规范化后必须完全一致，避免不同人物的台词被误拼接。
-  for (let start = 0; start < storyboardDialogues.length; start += 1) {
-    const first = storyboardDialogues[start];
-    if (!speakerCompatible(scriptDialogue, first)) continue;
-    let combined = '';
-    const items = [];
-    for (let end = start; end < storyboardDialogues.length && end < start + 12; end += 1) {
-      const item = storyboardDialogues[end];
-      if (!speakerCompatible(scriptDialogue, item)) break;
-      combined += item.normalized;
-      items.push(item);
-      if (combined === target) return { matched: true, items };
-      if (!target.startsWith(combined)) break;
-    }
-  }
-
-  // 文字相同但发声人物不同，不能被当成“缺少台词”；应明确提示为人物/台词不一致。
-  const sameTextWrongSpeaker = storyboardDialogues.find((item) => item.normalized === target) || null;
-  if (sameTextWrongSpeaker) return { matched: false, items: [], partial: sameTextWrongSpeaker, reason: 'speaker' };
-  const partial = compatible.find((item) =>
-    item.normalized.includes(target) || target.includes(item.normalized) || isLikelyDialogueVariant(item.normalized, target)) || null;
-  return { matched: false, items: [], partial, reason: partial ? 'text' : 'missing' };
-}
-
-// 提示词质检只保留导演台实际要拦截的五类问题：缺少 @ 引用、单镜头多人
-// 发声、口播时间不足、台词与剧本不一致、缺少人物台词。其余格式、组号、
-// 机位、时长闭合、V.O./O.S. 等规则不再产生问题卡片。
-function validateStoryboard(content, script = '', shotlist = '') {
-  const results = [];
-  const checkableContent = extractCheckableStoryboardContent(content);
-  if (!checkableContent.trim()) return [checkResult('info', '暂无可检查提示词', '当前集还没有可检查的 Seedance 提示词，尚未执行结构核对。')];
-
-  const groups = extractGroups(checkableContent);
-  const scriptDialogues = extractScriptDialogues(script);
-  const knownSpeakers = scriptDialogues.map((item) => item.speakerName);
-  // 素材定义按“当前集”汇总：角色、场景、道具只要在本集任意一组参考素材中
-  // 定义过，后续分镜组复用时就视为有效，不要求每组重复写一次。
-  const episodeDefinedTags = new Set(groups.flatMap((group) => extractAtTags(extractReferenceMaterial(group.raw))));
-  for (const group of groups) {
-    const sequence = extractStoryboardSequence(group.raw);
-    const usedTags = new Set(extractAtTags(sequence, [...episodeDefinedTags]));
-
-    // @ 检查只看分镜序列：序列中使用的 @ 必须在当前集参考素材中提及；
-    // 参考素材多写了什么不报错。同组缺失合并成一张问题卡，避免刷屏。
-    if (sequence.trim() && usedTags.size) {
-        const missingTags = [...usedTags].filter((tag) => !episodeDefinedTags.has(tag));
-        if (missingTags.length) results.push(checkResult('error', '缺少@', `第${group.number}组分镜序列中的@${missingTags.join('、@')}未在本集“参考素材”中提及。`, group.number));
-    }
-
-    for (const shot of extractShots(group)) {
-      const shotTags = extractAtTags(shot.text, [...episodeDefinedTags]);
-      // 不强制每个镜头重复写 @场景；只要该镜头已明确引用任意角色、场景或
-      // 道具 @ 素材即可。只有完全没有 @ 时才判为缺少引用。
-      if (!shotTags.length) {
-        results.push(checkResult('error', '缺少@', `镜头${shot.number}没有任何@人物、@场景或@道具引用。`, group.number, shot.number));
-      }
-
-      const speech = [...shot.text.matchAll(/\{([^}\r\n]*)\}/g)];
-      if (speech.length > 1) {
-        const speakers = [...new Set(speech
-          .map((item) => extractStoryboardSpeaker(shot.text.slice(0, item.index), knownSpeakers))
-          .map(normalizeSpeakerName)
-          .filter(Boolean))];
-        if (speakers.length > 1) {
-          results.push(checkResult('error', '单镜头多人发声', `镜头${shot.number}中${speakers.map((speaker) => '@' + speaker).join('、')}均有{ }台词，需要拆为独立镜头。`, group.number, shot.number));
-        }
-      } else if (speech.length === 1) {
-        const words = chineseCharacters(speech[0][1]);
-        const available = shot.end - shot.start;
-        if (available > 0 && words / 6 > available) {
-          results.push(checkResult('warning', '口播时间不足', `镜头${shot.number}约${words}字，当前约${(words / available).toFixed(1)}字/秒；4–6字/秒为正常范围，至少需要${Math.ceil(words / 6)}秒。`, group.number, shot.number));
-        }
-      }
-    }
-  }
-
-  const storyboardDialogues = extractStoryboardDialogues(checkableContent, knownSpeakers);
-  if (scriptDialogues.length) {
-    const matchedStoryboardDialogues = new Set();
-    const reportedStoryboardDialogues = new Set();
-    for (const dialogue of scriptDialogues) {
-      const coverage = findStoryboardDialogueCoverage(dialogue, storyboardDialogues);
-      if (!coverage.matched) {
-        const partial = coverage.partial;
-        const excerpt = dialogue.spoken.slice(0, 32) + (dialogue.spoken.length > 32 ? '…' : '');
-        const title = partial ? '台词和剧本不一致' : '缺少人物台词';
-        const detail = coverage.reason === 'speaker'
-          ? '剧本中“' + excerpt + '”应由@' + dialogue.speakerName + '说出；提示词中的发声人物不一致。'
-          : partial
-            ? '剧本中“' + excerpt + '”与分镜序列中的{ }台词不一致；同一人物连续拆句会自动合并后再比对。'
-            : '剧本中@' + dialogue.speakerName + '的“' + excerpt + '”未在分镜序列的{ }中找到。';
-        results.push(checkResult('error', title, detail, partial?.group || null, partial?.shot || null));
-        if (partial) reportedStoryboardDialogues.add(partial);
-        continue;
-      }
-      for (const item of coverage.items) matchedStoryboardDialogues.add(item);
-    }
-    for (const dialogue of storyboardDialogues) {
-      if (matchedStoryboardDialogues.has(dialogue) || reportedStoryboardDialogues.has(dialogue)) continue;
-      const relatedScriptLine = scriptDialogues.some((scriptDialogue) =>
-        scriptDialogue.normalized.includes(dialogue.normalized) || dialogue.normalized.includes(scriptDialogue.normalized));
-      if (relatedScriptLine) continue;
-      const speaker = dialogue.speakerName ? '@' + dialogue.speakerName : '未标注人物';
-      const excerpt = dialogue.spoken.slice(0, 32) + (dialogue.spoken.length > 32 ? '…' : '');
-      results.push(checkResult('error', '台词和剧本不一致', '分镜序列中' + speaker + '的“' + excerpt + '”未在剧本人物台词中找到。', dialogue.group, dialogue.shot));
-    }
-  }
-
-  if (!results.length) results.push(checkResult('pass', '质检通过', '未发现缺少@、多人发声、口播时间、台词不一致或缺少人物台词的问题。'));
-  return results;
-}
-
-// 保留旧实现仅用于兼容历史数据；运行时不会调用。
-function validateStoryboardLegacy(content, script = '', shotlist = '') {
-  const results = [];
-  const checkableContent = extractCheckableStoryboardContent(content);
-  const groups = extractGroups(checkableContent);
-  const totalMatch = checkableContent.match(/实际总时长：(?:约)?\s*(\d+)\s*秒/);
-  const groupCountMatch = checkableContent.match(/分镜组数\s*[：:]\s*(\d+)\s*组/);
-  const claimedTotal = totalMatch ? Number(totalMatch[1]) : 0;
-  const styleCount = (checkableContent.match(/【统一风格与约束】/g) || []).length;
-
-  if (!checkableContent.trim()) return [checkResult('error', '还没有分镜内容', '请先生成或粘贴一集 Seedance 分镜提示词。')];
-  if (!claimedTotal) results.push(checkResult('error', '缺少实际总时长', '请在开头写“实际总时长：约X秒”。'));
-  if (claimedTotal && (claimedTotal < 90 || claimedTotal > 150)) results.push(checkResult('error', '整集时长超出范围', `当前标注${claimedTotal}秒，要求为90–150秒。`));
-  if (!groupCountMatch) results.push(checkResult('error', '缺少分镜组数', '请在开头写“分镜组数：X组”。'));
-  if (styleCount !== 1) results.push(checkResult('error', '统一风格位置或次数错误', `【统一风格与约束】应仅在整集开头出现一次，当前为${styleCount}次。`));
-  if (!groups.length) results.push(checkResult('error', '未识别到分镜组', '请使用“第X组（镜头1-4，总时长XX秒）”格式。'));
-  if (groups.length > 12) results.push(checkResult('error', '分镜组数过多', `当前${groups.length}组，整集最多12组。`));
-  if (groupCountMatch && Number(groupCountMatch[1]) !== groups.length) results.push(checkResult('error', '分镜组数不匹配', `开头标注${groupCountMatch[1]}组，正文实际识别到${groups.length}组。`));
-  for (const heading of ['【核心角色】', '【核心场景】', '【核心道具】', '【音色参考】']) {
-    if (!checkableContent.includes(heading)) results.push(checkResult('warning', '缺少整集基础信息', `成品开头建议包含${heading}。`));
-  }
-  if (/将\s*\[[^\]\s][^\]]*\]/.test(checkableContent) || /音频\s*\[[^\]\s][^\]]*\]/.test(checkableContent)) {
-    results.push(checkResult('error', '固定占位符被填写', '参考素材与音频中的[ ]必须保持空白，不能填写图号、文件名或音频编号。'));
-  }
-  if (/后期字幕/.test(checkableContent)) results.push(checkResult('warning', '后期字幕混入主提示词', '统一约束要求无字幕；后期字幕应独立管理，不直接投喂 Seedance。'));
-
-  let accumulatedDuration = 0;
-  let expectedGroup = 1;
-  let expectedShot = 1;
-  for (const group of groups) {
-    accumulatedDuration += group.duration;
-    if (group.number !== expectedGroup) results.push(checkResult('error', '分镜组号不连续', `应为第${expectedGroup}组，实际为第${group.number}组。`, group.number));
-    expectedGroup += 1;
-    if (group.duration > 15) results.push(checkResult('error', '单组时长超限', `第${group.number}组为${group.duration}秒，单组不得超过15秒。`, group.number));
-    const referenceHeader = sectionHeaderMatch(group.raw, '参考素材');
-    const sequenceHeader = sectionHeaderMatch(group.raw, '分镜序列');
-    const hasReferenceMaterial = Boolean(referenceHeader);
-    const hasSequence = Boolean(sequenceHeader);
-    if (!hasReferenceMaterial) results.push(checkResult('error', '缺少参考素材', `第${group.number}组需要先定义实际使用的角色、场景和关键道具。`, group.number));
-    if (!hasSequence) results.push(checkResult('error', '缺少分镜序列', `第${group.number}组没有“分镜序列”栏目。`, group.number));
-
-    const sequence = hasSequence ? extractStoryboardSequence(group.raw) : '';
-    const referenceMaterial = extractReferenceMaterial(group.raw);
-    const definedTags = new Set(extractAtTags(referenceMaterial));
-    const usedTags = new Set(extractAtTags(sequence, [...definedTags]));
-    const definedScenes = new Set(referenceMaterial.split(/\r?\n/)
-      .filter((line) => /空间结构|场景/.test(line))
-      .flatMap((line) => extractAtTags(line, [...definedTags])));
-    const definedCharacters = new Set(referenceMaterial.split(/\r?\n/)
-      .filter((line) => /角色|人物/.test(line))
-      .flatMap((line) => extractAtTags(line, [...definedTags])));
-    if (hasReferenceMaterial && !definedTags.size) results.push(checkResult('error', '参考素材未标注@素材', `第${group.number}组的“参考素材”中没有可识别的@角色、@场景或@道具。`, group.number));
-    if (hasReferenceMaterial && !definedScenes.size) results.push(checkResult('warning', '参考素材未标注场景', `第${group.number}组没有在参考素材中用@标注空间结构或场景。`, group.number));
-    if (hasReferenceMaterial && hasSequence) {
-      for (const tag of usedTags) {
-        if (!definedTags.has(tag)) results.push(checkResult('error', '使用了未提及参考素材', `第${group.number}组分镜序列中的@${tag}未在“参考素材”中提及。`, group.number));
-      }
-    }
-
-    const shots = extractShots(group);
-    if (!shots.length) results.push(checkResult('error', '未识别到镜头时间', `第${group.number}组镜头必须使用“镜头X：[0秒-3秒]”格式。`, group.number));
-    if (shots.length > 6) results.push(checkResult('error', '单组镜头过多', `第${group.number}组有${shots.length}个镜头，最多6个。`, group.number));
-    let expectedStart = 0;
-    for (const shot of shots) {
-      expectedShot += 1;
-      if (shot.start !== expectedStart) results.push(checkResult('error', '组内时间不连续', `镜头${shot.number}应从${expectedStart}秒开始，实际从${shot.start}秒开始。`, group.number, shot.number));
-      if (shot.end <= shot.start) results.push(checkResult('error', '镜头时间倒挂', `镜头${shot.number}的结束时间必须大于开始时间。`, group.number, shot.number));
-      if (shot.end - shot.start < 1) results.push(checkResult('error', '镜头过短', `镜头${shot.number}不得使用0.5秒等极短时长。`, group.number, shot.number));
-      expectedStart = shot.end;
-      const shotTags = extractAtTags(shot.text, [...definedTags]);
-      const shotScene = shotTags.find((tag) => definedScenes.has(tag)) || '';
-      if (definedScenes.size && !shotScene) results.push(checkResult('error', '镜头缺少@场景', `镜头${shot.number}必须显式写出本组“参考素材”中定义的@场景。`, group.number, shot.number));
-      const shotCharacter = shotTags.find((tag) => definedCharacters.has(tag)) || '';
-      if (/中心构图/.test(shot.text) && !shotCharacter) results.push(checkResult('error', '中心构图缺少人物主体', `镜头${shot.number}使用“中心构图”时，需要明确以@人物为画面中心。`, group.number, shot.number));
-      const speech = [...shot.text.matchAll(/\{([^}\r\n]*)\}/g)];
-      if (speech.length > 1) results.push(checkResult('error', '单镜头多人发声', `镜头${shot.number}出现${speech.length}句发声内容，需要拆为独立镜头。`, group.number, shot.number));
-      if (speech.length === 1) {
-        const words = chineseCharacters(speech[0][1]);
-        const available = shot.end - shot.start;
-        if (words / 6 > available) results.push(checkResult('warning', '口播时间可能不足', `镜头${shot.number}约${words}字，当前约${(words / available).toFixed(1)}字/秒；4–6字/秒均为正常范围，建议至少预留${Math.ceil(words / 6)}秒。`, group.number, shot.number));
-      }
-      if (/[（(]\s*V\.O\.\s*[）)]/i.test(shot.text) && !/(闭口|无说话口型)/.test(shot.text)) results.push(checkResult('error', 'V.O.口型风险', `镜头${shot.number}使用V.O.时需注明“闭口、无说话口型”。`, group.number, shot.number));
-    }
-    if (shots.length && expectedStart !== group.duration) results.push(checkResult('error', '组内时长未闭合', `第${group.number}组标注${group.duration}秒，镜头实际结束于${expectedStart}秒。`, group.number));
-    if (shots.length && (shots[0].number !== group.firstShot || shots.at(-1).number !== group.lastShot)) results.push(checkResult('error', '组标题镜头范围不匹配', `第${group.number}组标题为镜头${group.firstShot}-${group.lastShot}，正文范围不一致。`, group.number));
-  }
-  const scriptDialogues = extractScriptDialogues(script);
- const storyboardDialogues = extractStoryboardDialogues(checkableContent);
- const matchedStoryboardDialogues = new Set();
- const reportedStoryboardDialogues = new Set();
- for (const dialogue of scriptDialogues) {
-    const coverage = findStoryboardDialogueCoverage(dialogue, storyboardDialogues);
-    if (!coverage.matched) {
-      const partial = coverage.partial;
-      const excerpt = dialogue.spoken.slice(0, 32) + (dialogue.spoken.length > 32 ? '…' : '');
-      const title = partial ? '提示词台词与剧本不一致' : '缺少人物台词';
-      const detail = coverage.reason === 'speaker'
-        ? '剧本中“' + excerpt + '”应由@' + dialogue.speakerName + '说出；提示词中的发声人物不一致。'
-        : partial
-          ? '剧本中“' + excerpt + '”与提示词分镜序列中的{ }台词不一致；连续拆到多个镜头的同一人物台词会自动合并检查。'
-          : '剧本中@' + dialogue.speakerName + '的“' + excerpt + '”未在分镜序列的{ }中找到。';
-      results.push(checkResult('error', title, detail, partial?.group || null, partial?.shot || null));
-      if (partial) reportedStoryboardDialogues.add(partial);
-     continue;
-   }
-    for (const item of coverage.items) matchedStoryboardDialogues.add(item);
- }
- for (const dialogue of storyboardDialogues) {
-   if (matchedStoryboardDialogues.has(dialogue) || reportedStoryboardDialogues.has(dialogue)) continue;
-   // 已由“剧本台词缺失/不一致”指出的拆句，不再重复报一次提示词多余台词。
-   const relatedScriptLine = scriptDialogues.some((scriptDialogue) =>
-     scriptDialogue.normalized.includes(dialogue.normalized) || dialogue.normalized.includes(scriptDialogue.normalized));
-   if (relatedScriptLine) continue;
-   const speaker = dialogue.speakerName ? '@' + dialogue.speakerName : '未标注人物';
-   const excerpt = dialogue.spoken.slice(0, 32) + (dialogue.spoken.length > 32 ? '…' : '');
-   results.push(checkResult('error', '提示词台词与剧本不一致', '分镜序列中' + speaker + '的“' + excerpt + '”未在剧本人物台词中找到。', dialogue.group, dialogue.shot));
- }
-  if (shotlist?.trim() && !groups.length) results.push(checkResult('error', '缺少可执行分镜', '本集已有分镜计划，但 Seedance 提示词未识别到分镜组和镜头序列。'));
-  if (!results.length) results.push(checkResult('pass', '质检通过', '未发现已配置规则中的结构、时长、标签和口型风险。'));
-  return results;
-}
+// Deduplicated: reuse single source of truth from src/document-checks.js
+const { normalizeTagName, extractAtTags } = documentChecks;
 
 async function exportProject(project, type, target = 'storyboard') {
   if (activeGlobalTextSearch) throw new Error('当前正在执行全局查找替换，请完成后再导出。');
@@ -2587,12 +2148,20 @@ function createChatWindow() {
     height: 820,
     webPreferences: { partition: 'persist:manju-chatgpt', contextIsolation: true, sandbox: true }
   });
+  const isAllowedChatUrl = (raw) => {
+    try {
+      const parsed = new URL(String(raw || ''));
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return /(^|\.)(chatgpt\.com|openai\.com|auth0\.com|google\.com|accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com|live\.com)$/.test(host);
+    } catch { return false; }
+  };
   chatGptWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//i.test(String(url || ''))) return { action: 'allow' };
+    if (isAllowedChatUrl(url)) return { action: 'allow' };
     return { action: 'deny' };
   });
   chatGptWindow.webContents.on('will-navigate', (event, url) => {
-    if (!/^https:\/\//i.test(String(url || ''))) event.preventDefault();
+    if (!isAllowedChatUrl(url)) event.preventDefault();
   });
   chatGptWindow.loadURL('https://chatgpt.com/');
   chatGptWindow.on('closed', () => { chatGptWindow = null; });
@@ -4367,7 +3936,8 @@ function installIpc() {
     for (const key of ['episode', 'readMs', 'displayMs', 'requestBytes']) if (Number.isFinite(Number(timing?.[key]))) sample[key] = Number(timing[key]);
     runtimeSupport.record('episode-switch', sample);
   });
-  registerIpcHandle('assistant:ask',(_event,{project,input})=>{assertGenerationIdle();return keepComputerAwakeWhileWorking(()=>assistantService.ask(project,input));});
+  // Assistant is read-only; do not block quick Q&A behind long background generation tasks.
+  registerIpcHandle('assistant:ask',(_event,{project,input})=>keepComputerAwakeWhileWorking(()=>assistantService.ask(project,input)));
   registerIpcHandle('assistant:cancel',()=>assistantService.cancel());
   registerIpcHandle('director:snapshot',(_event,p)=>directorService.snapshot(p));
   registerIpcHandle('director:save',(_event,{project,input})=>directorService.save(project,input));
@@ -4432,7 +4002,7 @@ function installIpc() {
     const result = await dialog.showOpenDialog(activeWorkspaceWindow(), { ...choices[kind], defaultPath });
     return result.canceled ? null : projectScreening.select(kind, result.filePaths[0]);
   });
-  registerIpcHandle('project-screening:start', (_event, input) => projectScreening.start(input));
+  registerIpcHandle('project-screening:start', (_event, input) => keepComputerAwakeWhileWorking(() => projectScreening.start(input)));
   registerIpcHandle('project-screening:cancel', (_event, id) => projectScreening.cancel(id));
   registerIpcHandle('project-screening:details', (_event, { id, projectPath }) => projectScreening.details(id, screeningProjectPath(projectPath)));
   registerIpcHandle('project-screening:report', (_event, { id, projectPath, target }) => projectScreening.report(id, screeningProjectPath(projectPath), target));
@@ -4479,6 +4049,17 @@ function installIpc() {
   registerIpcHandle('membership:admin-self-activate', (_event, plan) => membershipService.adminSelfActivate(plan));
   registerIpcHandle('membership:admin-issue', (_event, input) => membershipService.adminIssueLicense(input));
   registerIpcHandle('membership:admin-save-file', (_event, input) => membershipService.adminSaveLicenseFile(input));
+  registerIpcHandle('account:status', () => accountService.status());
+  registerIpcHandle('account:configure-server', async (_event, url) => { const s = await accountService.configureServer(url); membershipService.invalidateCache(); return s; });
+  registerIpcHandle('account:send-code', (_event, input) => accountService.sendCode(input));
+  registerIpcHandle('account:register', async (_event, input) => { const s = await accountService.register(input); membershipService.invalidateCache(); return s; });
+  registerIpcHandle('account:login', async (_event, input) => { const s = await accountService.login(input); membershipService.invalidateCache(); return s; });
+  registerIpcHandle('account:reset-password', async (_event, input) => { const r = await accountService.resetPassword(input); membershipService.invalidateCache(); return r; });
+  registerIpcHandle('account:refresh-lease', async () => { const s = await accountService.refreshLease(); membershipService.invalidateCache(); return s; });
+  registerIpcHandle('account:redeem', async (_event, code) => { const r = await accountService.redeemCode(code); membershipService.invalidateCache(); return r; });
+  registerIpcHandle('account:devices', () => accountService.listDevices());
+  registerIpcHandle('account:unbind-device', async (_event, deviceId) => { const r = await accountService.unbindDevice(deviceId); membershipService.invalidateCache(); return r; });
+  registerIpcHandle('account:logout', async () => { const s = await accountService.logout(); membershipService.invalidateCache(); return s; });
   registerIpcHandle('templates:list', async () => {
     await membershipService.assertCanUseBuiltinTemplates();
     return listBuiltinTemplates();
@@ -4651,10 +4232,6 @@ function installIpc() {
     return true;
   });
   registerIpcHandle('source:import', async (_event, project) => importSource(project));
-  registerIpcHandle('source:open-file', async (_event, filePath) => {
-    if (!editorExtensions.has(path.extname(filePath).toLowerCase())) throw new Error('阅读器仅打开 TXT、Markdown 与 Word 文件。');
-    return { name: path.basename(filePath), content: await readTextDocument(filePath) };
-  });
   registerIpcHandle('documents:open', async (_event, { project, kind, filePath }) => openProjectDocument(project, kind, filePath));
   registerIpcHandle('documents:save', async (_event, { project, kind, content, activePath }) => saveProjectDocument(project, kind, content, activePath));
   registerIpcHandle('documents:export-word', async (_event, { project, kind, content, activePath }) => exportDocumentWord(project, kind, content, activePath));
@@ -4935,6 +4512,8 @@ function installIpc() {
     });
   });
   registerIpcHandle('ai:checks', () => aiCore.VALIDATION_CHECKS.map(({ id, label, scope, severity, desc }) => ({ id, label, scope, severity, desc })));
+  registerIpcHandle('ai:tiers', () => Object.values(aiCore.AI_TIERS));
+  registerIpcHandle('ai:usage', (_event, project) => require('./ai-agent-engine').readAiUsageSummary(project));
   registerIpcHandle('ai:config', (_event, project) => aiCore.normalizeRunnerConfig(project));
   registerIpcHandle('ai:magpie-reasoning-levels', async (_event, { baseUrl, apiKey } = {}) => {
     const runner = aiCore.normalizeRunnerConfig({ aiRunner: { provider: 'magpie', baseUrl, apiKey } });
@@ -4999,8 +4578,9 @@ function installApplicationMenu() {
       submenu: [
         { label: '打开项目主页与文档', click: () => { void shell.openExternal('https://github.com/shanxixi0329-dev/DirectorTheater'); } },
         { label: '打开本机数据与诊断日志目录', click: () => { void shell.openPath(app.getPath('userData')); } },
-        { type: 'separator' },
-        { label: '开发者工具（排障用）', accelerator: 'CmdOrCtrl+Shift+I', role: 'toggleDevTools' },
+        ...(!app.isPackaged || process.env.DIRECTOR_THEATER_DEBUG === '1' || process.env.DIRECTOR_THEATER_QA_USER_DATA
+          ? [{ type: 'separator' }, { label: '开发者工具（排障用）', accelerator: 'CmdOrCtrl+Shift+I', role: 'toggleDevTools' }]
+          : []),
         { type: 'separator' },
         {
           label: `关于导演台剧场 V${version}`,
@@ -5024,6 +4604,7 @@ function installApplicationMenu() {
 
 process.on('uncaughtException', error => {
   runtimeSupport.record('main-uncaught-exception', { message: error?.message || String(error), stack: String(error?.stack || '').slice(0, 1500) });
+  if (activeGlobalTextSearch && activeGlobalTextSearch.phase !== 'write') activeGlobalTextSearch = null;
   console.error('Main uncaughtException:', error);
 });
 process.on('unhandledRejection', reason => {

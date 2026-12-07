@@ -148,6 +148,7 @@ function resolveMembership({ trial, token, publicKey, machineCode, at = Date.now
 module.exports = {
   LICENSE_PREFIX,
   TRIAL_DAYS,
+  CLOCK_ROLLBACK_TOLERANCE_MS,
   PLANS,
   normalizeMachineCode,
   signLicensePayload,

@@ -425,7 +425,7 @@
 
     function renderStatus() {
       const batch = selectedBatch();
-      if (!batch) return '<div class="asset-batch-status-panel"><p class="hint">还没有创建批次。点上方「① Magpie / AI 自动生成本集队列并建批」或「② 从自动制作 / 本集提示词一键建批」即可直接开始出图；也可展开「高级入口」导入外部 JSON。</p></div>';
+      if (!batch) return '<div class="asset-batch-status-panel"><p class="hint">还没有创建批次。点上方「AI 自动提取队列并建批」或「从资产库 / 本集提示词建批」即可直接开始出图；也可展开「高级入口」导入外部 JSON。</p></div>';
       if (batch.error) return `<div class="asset-batch-status-panel"><p class="notice">批次 ${escape(batch.id)} 读取失败：${escape(batch.error)}</p></div>`;
       const jobs = new Map((batch.jobs || []).map(job => [job.id, job]));
       const cards = batch.cards || [];
@@ -588,26 +588,26 @@
           <label>批次名称（可选）<input data-asset-batch-field="batchName" type="text" value="${input(ui.draft.batchName)}" placeholder="如 第${episode()}集-首轮样图" /></label>
         </div>
         <div class="form-actions asset-batch-toolbar">
-          <button class="button small" data-action="asset-batch-ai-auto" ${editable() && !ui.busy && !ui.codex.running ? '' : 'disabled'}>${ui.codex.running ? '正在生成队列…' : '① Magpie / AI 自动生成本集队列并建批'}</button>
-          <button class="button secondary small" data-action="asset-batch-from-automation" ${editable() && !ui.busy && !ui.codex.running ? '' : 'disabled'}>② 从自动制作 / 本集提示词一键建批</button>
-          <button class="button quiet small" data-action="asset-batch-codex-prepare" ${editable() && !ui.busy && !ui.codex.running ? '' : 'disabled'}>用本机 Codex CLI 准备</button>
+          <button class="button small" data-action="asset-batch-ai-auto" ${editable() && !ui.busy && !ui.codex.running ? '' : 'disabled'}>${ui.codex.running ? '正在生成队列…' : 'AI 自动提取队列并建批'}</button>
+          <button class="button secondary small" data-action="asset-batch-from-automation" ${editable() && !ui.busy && !ui.codex.running ? '' : 'disabled'}>从资产库 / 本集提示词建批</button>
+          <button class="button quiet small" data-action="asset-batch-codex-prepare" ${editable() && !ui.busy && !ui.codex.running ? '' : 'disabled'}>Codex CLI 准备</button>
           <button class="button quiet small" data-action="asset-batch-refresh">刷新批次</button>
         </div>
         ${codexStatus}
         ${ui.error ? `<p class="notice">${escape(ui.error)}</p>` : ''}
         <details class="asset-batch-queue-editor" ${queue && !ui.batches.length ? 'open' : ''}>
-          <summary>高级入口：导入外部队列 JSON / 手动编辑原始队列${queue ? `（当前草稿 ${queue.jobs?.length || 0} 项 · ${escape(ui.queueSource || '已就绪')}）` : ''}</summary>
+          <summary>高级：导入或编辑原始队列 JSON${queue ? `（草稿 ${queue.jobs?.length || 0} 项 · ${escape(ui.queueSource || '已就绪')}）` : ''}</summary>
           <div class="form-actions" style="margin:8px 0">
-            <button class="button secondary small" data-action="asset-batch-import-queue" ${editable() ? '' : 'disabled'}>导入外部队列 JSON</button>
-            <button class="button secondary small" data-action="asset-batch-from-library" ${editable() ? '' : 'disabled'}>仅加载本集提示词到草稿</button>
-            <button class="button small" data-action="asset-batch-create" ${editable() && hasQueueText && !ui.busy && !ui.codex.running ? '' : 'disabled'}>从下方草稿创建批次</button>
+            <button class="button secondary small" data-action="asset-batch-import-queue" ${editable() ? '' : 'disabled'}>导入队列 JSON</button>
+            <button class="button secondary small" data-action="asset-batch-from-library" ${editable() ? '' : 'disabled'}>加载本集提示词到草稿</button>
+            <button class="button small" data-action="asset-batch-create" ${editable() && hasQueueText && !ui.busy && !ui.codex.running ? '' : 'disabled'}>从草稿创建批次</button>
           </div>
-          <textarea data-asset-batch-field="queueText" rows="7" placeholder="正常使用无需手写 JSON；点上方「① Magpie / AI 自动生成并建批」或「② 从自动制作/提示词一键建批」即可自动完成。">${escape(ui.draft.queueText)}</textarea>
+          <textarea data-asset-batch-field="queueText" rows="6" placeholder="可直接点击上方按钮自动建批，或在此粘贴队列 JSON。">${escape(ui.draft.queueText)}</textarea>
         </details>
         <div class="asset-batch-layout">
           <aside class="asset-batch-list">
             <div class="card-title"><h3>已保存批次</h3><span>${ui.batches.length}</span></div>
-            ${ui.batches.length ? ui.batches.map(renderBatchCard).join('') : '<p class="hint">点上方「① Magpie / AI 自动生成本集队列并建批」即可开始。</p>'}
+            ${ui.batches.length ? ui.batches.map(renderBatchCard).join('') : '<p class="hint">暂无批次，点击上方按钮即可开始生成。</p>'}
           </aside>
           ${renderStatus()}
         </div>

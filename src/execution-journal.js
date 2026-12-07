@@ -1,13 +1,14 @@
 const fs=require('fs/promises');
 const path=require('path');
 const crypto=require('crypto');
+const { writeFileAtomically }=require('./atomic-fs');
 const digest=x=>crypto.createHash('sha256').update(Buffer.isBuffer(x)?x:String(x)).digest('hex');
 function createJournal(){
  const active=new Set(), pauses=new Set();
  const folder=p=>path.join(p.projectPath,'.ai-director','execution-v21');
  const file=(p,key)=>path.join(folder(p),digest(key)+'.json');
  async function load(p,key){try{return JSON.parse(await fs.readFile(file(p,key),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
- async function save(p,key,r){await fs.mkdir(folder(p),{recursive:true});const target=file(p,key),tmp=target+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(r,null,2));await fs.rename(tmp,target);}
+ async function save(p,key,r){await writeFileAtomically(file(p,key),JSON.stringify(r,null,2),'utf8');}
  async function list(p){try{const names=await fs.readdir(folder(p));const rows=[];for(const n of names.filter(n=>n.endsWith('.json'))){const r=JSON.parse(await fs.readFile(path.join(folder(p),n),'utf8'));rows.push({...r,content:undefined,prompt:undefined,live:active.has(path.resolve(p.projectPath))});}return rows.sort((a,b)=>b.at.localeCompare(a.at));}catch(e){if(e.code==='ENOENT')return [];throw e;}}
  async function run(p,request,transport){
    const pk=path.resolve(p.projectPath);if(active.has(pk))throw Error('本项目已有网页任务运行，请等待或暂停。');active.add(pk);pauses.delete(pk);

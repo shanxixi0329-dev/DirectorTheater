@@ -3,6 +3,23 @@ const fs = require('fs/promises');
 const { existsSync, readFileSync } = require('fs');
 const crypto = require('crypto');
 
+async function writeAtomicSelfContained(filePath, content) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(tempPath, content, 'utf8');
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try { await fs.rename(tempPath, filePath); return; }
+      catch (err) {
+        if (!['EACCES', 'EBUSY', 'EPERM'].includes(err?.code) || attempt === 5) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+      }
+    }
+  } finally {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+  }
+}
+
 function resolveContentKey() {
   const envHex = String(process.env.DIRECTOR_THEATER_TEMPLATE_KEY || '').trim();
   if (/^[a-f0-9]{64}$/i.test(envHex)) return Buffer.from(envHex, 'hex');
@@ -18,9 +35,15 @@ function resolveContentKey() {
 
 const contentKey = resolveContentKey();
 let customTemplateDir = null;
+let cachedCatalogList = null;
+
+function invalidateCatalogCache() {
+  cachedCatalogList = null;
+}
 
 function setCustomTemplateDir(dir) {
   customTemplateDir = dir ? path.resolve(String(dir)) : null;
+  invalidateCatalogCache();
 }
 
 function getCustomTemplateDir() {
@@ -66,7 +89,9 @@ function descriptor(item) {
 
 function listBuiltinTemplates() {
   if (!contentKey) return [];
-  return CATALOG.map(descriptor).filter(item => existsSync(item.path));
+  if (cachedCatalogList) return cachedCatalogList.map(item => ({ ...item }));
+  cachedCatalogList = CATALOG.map(descriptor).filter(item => existsSync(item.path));
+  return cachedCatalogList.map(item => ({ ...item }));
 }
 
 function builtinTemplateById(id) {
@@ -129,6 +154,7 @@ async function saveCustomBuiltinTemplate(id, content) {
   const customPath = customTemplatePath(selected.id);
   if (text.replace(/\r\n/g, '\n') === originalContent.replace(/\r\n/g, '\n')) {
     await fs.rm(customPath, { force: true });
+    invalidateCatalogCache();
     return {
       template: { ...selected, customized: false, customPath: '' },
       content: originalContent,
@@ -136,10 +162,8 @@ async function saveCustomBuiltinTemplate(id, content) {
       customized: false
     };
   }
-  await fs.mkdir(customTemplateDir, { recursive: true });
-  const tempPath = `${customPath}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(tempPath, text, 'utf8');
-  await fs.rename(tempPath, customPath);
+  await writeAtomicSelfContained(customPath, text);
+  invalidateCatalogCache();
   return {
     template: { ...selected, customized: true, customPath },
     content: text,
@@ -153,6 +177,7 @@ async function resetCustomBuiltinTemplate(id) {
   if (!selected) throw new Error('没有找到这份内置提示词。');
   const customPath = customTemplatePath(selected.id);
   if (customPath) await fs.rm(customPath, { force: true });
+  invalidateCatalogCache();
   const originalContent = await decryptTemplateFile(selected.path);
   return {
     template: { ...selected, customized: false, customPath: '' },

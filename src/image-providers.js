@@ -92,7 +92,16 @@ function requestJson(url, body, headers = {}, timeoutMs = 900000, signal = null)
       headers: { 'Content-Type': 'application/json', 'Content-Length': payload.length, ...headers }
     }, response => {
       const chunks = [];
-      response.on('data', chunk => chunks.push(chunk));
+      let totalBytes = 0;
+      const MAX_JSON_BYTES = 25 * 1024 * 1024;
+      response.on('data', chunk => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_JSON_BYTES) {
+          request.destroy(providerError('图像入口响应体积超过限制', { code: 'RESPONSE_TOO_LARGE' }));
+          return;
+        }
+        chunks.push(chunk);
+      });
       response.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
         let value;
@@ -165,6 +174,10 @@ function requestBytes(url, headers = {}, timeoutMs = 900000, redirectsLeft = 5, 
           return;
         }
         const nextUrl = new URL(response.headers.location, url);
+        if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+          rejectOnce(providerError('图像下载重定向协议不受支持', { code: 'UNSAFE_REDIRECT' }));
+          return;
+        }
         const nextHeaders = nextUrl.origin === target.origin ? headers : stripAuthHeader(headers);
         settled = true;
         cleanup();
@@ -172,7 +185,16 @@ function requestBytes(url, headers = {}, timeoutMs = 900000, redirectsLeft = 5, 
         return;
       }
       const chunks = [];
-      response.on('data', chunk => chunks.push(chunk));
+      let totalBytes = 0;
+      const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
+      response.on('data', chunk => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_IMAGE_BYTES) {
+          request.destroy(providerError('图像下载体积超过 50MB 限制', { code: 'RESPONSE_TOO_LARGE' }));
+          return;
+        }
+        chunks.push(chunk);
+      });
       response.on('end', () => {
         if (response.statusCode < 200 || response.statusCode >= 300) {
           rejectOnce(providerError('图像下载返回 HTTP ' + response.statusCode, { status: response.statusCode }));

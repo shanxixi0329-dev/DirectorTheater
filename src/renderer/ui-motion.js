@@ -79,10 +79,11 @@
     return target instanceof window.Element ? target : null;
   }
 
-  function classifyToast(message) {
+  function classifyToast(message, explicitTone = '') {
+    if (['ok', 'info', 'error'].includes(explicitTone)) return explicitTone;
     const text = String(message || '');
-    if (/失败|错误|无法|不能|拦截|超时|未找到|必须填写|请先|请填写|不可用|已到期|冲突|异常|无需修改/.test(text)) return 'error';
-    if (/已保存|已复制|已导出|已定稿|已验收|已发布|已完成|通过|已创建|已切换|已识别|已导入|已绑定|已恢复|已移除|激活成功|已替换|已更新|已清空/.test(text)) return 'ok';
+    if (/失败|错误|拦截|超时|未找到|必须填写|不可用|已到期|冲突|异常/.test(text)) return 'error';
+    if (/已保存|已复制|已导出|已定稿|已验收|已发布|已完成|通过|已创建|已切换|已识别|已导入|已绑定|已恢复|已移除|激活成功|已替换|已更新|已清空|已重新探测|已同步/.test(text)) return 'ok';
     return 'info';
   }
 

@@ -4,6 +4,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const aiCore = require('./ai-core');
 const episodeSlots = require('./episode-slots');
+const documentChecks = require('./document-checks');
+const shotlistDuration = require('./renderer/shotlist-duration');
 
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.markdown', '.docx']);
 
@@ -78,6 +80,67 @@ const tools = [
           document_id: { type: 'string', description: '可选值会在工具结果或错误信息中列出。' }
         },
         required: ['document_id']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_project_text',
+      description: '在项目内跨集搜索关键词（人物名、伏笔、台词、地点、道具等），返回命中的文件路径、行号与上下文片段。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '要检索的关键词或短语。' },
+          folder: { type: 'string', description: '可选：限定子目录，如 "00 小说原文"、"03 剧本"、"06 资产"。留空搜索全项目。' },
+          max_hits: { type: 'number', description: '最多返回命中数，默认 20，上限 40。' }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_file_slice',
+      description: '按行号范围读取项目内长文件（如整本小说或长剧本），避免整文件撑爆上下文。行号从 1 开始。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '项目内相对路径。' },
+          start_line: { type: 'number', description: '起始行号（从 1 开始）。' },
+          end_line: { type: 'number', description: '结束行号（含），单次最多读取 260 行。' }
+        },
+        required: ['path', 'start_line']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_episode_assets',
+      description: '查询截止到指定集数的人物、场景、道具规范名称、别名、关系与视觉设定摘要（来自 06 资产 与 制作资产库）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          episode: { type: 'number', description: '目标集数，默认当前任务集。' }
+        },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'verify_draft',
+      description: '使用导演台本地质检规则验证草稿的结构、180秒/分组时长、@素材引用与台词规范，在最终交稿前自检排错。',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', description: '草稿类型：script / shotlist / storyboard。' },
+          content: { type: 'string', description: '待检验的完整草稿文本。' }
+        },
+        required: ['kind', 'content']
       }
     }
   },
@@ -268,13 +331,145 @@ function createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocu
     }
     const memoryRoot = path.join(root, '07 AI规则与记忆');
     for (const file of await collectTextFiles(memoryRoot)) {
-      if (file.name !== '导演台-项目记忆.txt') continue;
-      const label = relativeLabel(root, file.path);
+      const rel = relativeLabel(root, file.path);
+      // Read 导演台-项目记忆.txt plus top-level memory/bible docs in 07 AI规则与记忆 (skip backups & subfolders of rules/reviews).
+      if (backupLike(file.name)) continue;
+      const inRootOfRules = path.dirname(file.path).toLowerCase() === memoryRoot.toLowerCase();
+      const isNamedMemory = file.name === '导演台-项目记忆.txt' || /(记忆|人物|设定|大纲|红线|规范|世界观|禁忌)/.test(file.name);
+      if (!inRootOfRules || !isNamedMemory) continue;
       const text = consumeText(await readTextDocument(file.path));
-      if (text.trim()) parts.push(`【${label}】\n${text}`);
-      paths.push(label);
+      if (text.trim()) parts.push(`【${rel}】\n${text.slice(0, 24000)}`);
+      paths.push(rel);
     }
     return { content: parts.join('\n\n') || '（项目记忆为空）', meta: { paths, chars: parts.join('\n\n').length } };
+  }
+
+  async function searchProjectText(args = {}) {
+    const query = String(args.query || '').trim();
+    if (!query) throw new Error('请提供要搜索的关键词 query。');
+    const maxHits = Math.max(1, Math.min(40, Math.trunc(Number(args.max_hits) || 20)));
+    const searchRoot = args.folder ? safeProjectPath(args.folder) : root;
+    const files = await collectTextFiles(searchRoot);
+    const needle = query.toLowerCase();
+    const hits = [];
+    for (const file of files) {
+      assertActive();
+      if (backupLike(file.name)) continue;
+      const rel = relativeLabel(root, file.path);
+      if (rel.toLowerCase().startsWith('.ai-director/')) continue;
+      let text = '';
+      try { text = String(await readTextDocument(file.path) || ''); } catch { continue; }
+      const lower = text.toLowerCase();
+      let pos = lower.indexOf(needle);
+      if (pos < 0) continue;
+      const lines = text.split(/\r?\n/);
+      for (let i = 0; i < lines.length && hits.length < maxHits; i += 1) {
+        if (lines[i].toLowerCase().includes(needle)) {
+          const snippet = lines[i].trim().slice(0, 180);
+          hits.push(`${rel}:${i + 1} | ${snippet}`);
+        }
+      }
+      if (hits.length >= maxHits) break;
+    }
+    const content = hits.length
+      ? `【全文检索 "${query}"，共 ${hits.length} 条命中】\n${hits.join('\n')}`
+      : `未在项目中找到包含 "${query}" 的文本。`;
+    return { content, meta: { query, hits: hits.length } };
+  }
+
+  async function readFileSlice(args = {}) {
+    const filePath = safeProjectPath(args.path);
+    const extension = path.extname(filePath).toLowerCase();
+    if (!TEXT_EXTENSIONS.has(extension)) throw new Error('只能读取 TXT、Markdown 和 Word 文本。');
+    const text = String(await readTextDocument(filePath) || '');
+    const lines = text.split(/\r?\n/);
+    const startLine = Math.max(1, Math.trunc(Number(args.start_line) || 1));
+    const endLine = Math.min(lines.length, Math.max(startLine, Math.trunc(Number(args.end_line) || (startLine + 149))));
+    const clampedEnd = Math.min(endLine, startLine + 259);
+    const body = lines.slice(startLine - 1, clampedEnd).map((ln, idx) => `${startLine + idx}: ${ln}`).join('\n');
+    const label = relativeLabel(root, filePath);
+    consumeText(body);
+    return {
+      content: `【文件切片：${label}（第 ${startLine}-${clampedEnd} 行 / 共 ${lines.length} 行）】\n${body}`,
+      meta: { path: label, startLine, endLine: clampedEnd, totalLines: lines.length, chars: body.length }
+    };
+  }
+
+  async function getEpisodeAssets(args = {}) {
+    const targetEp = Number(args.episode ?? episodeNumber);
+    const lines = [];
+    const paths = [];
+    // 1. Structured registry (.ai-director/制作资产库.json)
+    try {
+      const regRaw = await fs.readFile(path.join(root, '.ai-director', '制作资产库.json'), 'utf8');
+      const reg = JSON.parse(regRaw.replace(/^\uFEFF/, ''));
+      const assets = (Array.isArray(reg.assets) ? reg.assets : [])
+        .filter(a => !Array.isArray(a.episodes) || !a.episodes.length || a.episodes.some(e => Number(e) <= targetEp));
+      if (assets.length) {
+        lines.push('【制作资产库规范表】');
+        for (const a of assets.slice(0, 120)) {
+          const aliases = Array.isArray(a.aliases) && a.aliases.length ? `（别名：${a.aliases.join('、')}）` : '';
+          const variants = Array.isArray(a.variants) ? a.variants.map(v => v.name).filter(Boolean).slice(0, 4).join(' / ') : '';
+          lines.push(`- [${a.typeLabel || a.type}] ${a.id || ''} @${a.name}${aliases}${variants ? `｜造型/状态：${variants}` : ''}`);
+        }
+        paths.push('.ai-director/制作资产库.json');
+      }
+      const nodes = (Array.isArray(reg.nodes) ? reg.nodes : [])
+        .filter(n => !Array.isArray(n.episodes) || !n.episodes.length || n.episodes.some(e => Number(e) <= targetEp));
+      if (nodes.length) {
+        lines.push('【已出场人物关系摘要】');
+        for (const n of nodes.slice(0, 60)) {
+          lines.push(`- ${n.name}：${n.role || ''}${n.group ? `（${n.group}）` : ''}${n.status ? `｜${n.status}` : ''}`);
+        }
+      }
+    } catch { /* No structured registry yet */ }
+    // 2. Text asset prompt files in 06 资产/
+    const assetDir = path.join(root, '06 资产');
+    for (const file of await collectTextFiles(assetDir)) {
+      if (backupLike(file.name)) continue;
+      if (!/(角色|人物|场景|道具|资产|设定)/.test(file.name)) continue;
+      const rel = relativeLabel(root, file.path);
+      try {
+        const text = String(await readTextDocument(file.path) || '').trim();
+        if (text) {
+          lines.push(`【${rel}】\n${text.slice(0, 8000)}${text.length > 8000 ? '\n…（已截断，可用 read_file_slice 查看更多）' : ''}`);
+          paths.push(rel);
+        }
+      } catch { /* ignore unreadable */ }
+    }
+    const content = lines.join('\n\n') || '（当前项目 06 资产 目录暂无可读资产设定）';
+    consumeText(content);
+    return { content, meta: { episode: targetEp, paths, chars: content.length } };
+  }
+
+  async function verifyDraftTool(args = {}) {
+    const draftKind = ['script', 'shotlist', 'storyboard'].includes(String(args.kind || '').toLowerCase())
+      ? String(args.kind).toLowerCase()
+      : (kind === 'pair' ? 'shotlist' : kind);
+    const draft = String(args.content || '').trim();
+    if (!draft) return { content: '草稿为空，无法验证。', meta: { ok: false } };
+    const structure = aiCore.validateStructure(draftKind, draft, {
+      checks: project.validationChecks,
+      groupMaxSeconds: String(project.workflowTemplates?.promptMode) === '15' ? 15 : 30
+    });
+    const findings = [];
+    for (const p of structure.problems || []) findings.push(`[结构错误] ${p}`);
+    for (const w of structure.warnings || []) findings.push(`[结构提示] ${w}`);
+    if (draftKind === 'shotlist') {
+      const dur = shotlistDuration.calculate(draft);
+      if (dur.seconds > 0) findings.push(`[分镜总时长] 约 ${dur.seconds} 秒（共 ${dur.count} 镜）`);
+    }
+    if (draftKind === 'storyboard') {
+      const checks = documentChecks.validateStoryboard(draft, '', '');
+      for (const item of checks.filter(c => c.level === 'error' || c.level === 'warning').slice(0, 12)) {
+        findings.push(`[${item.level === 'error' ? '提示词错误' : '提示词警告'}] ${item.title}：${item.detail}`);
+      }
+    }
+    const ok = (structure.problems || []).length === 0 && !findings.some(f => f.startsWith('[提示词错误]'));
+    const report = ok
+      ? `✅ 本地校验通过（${draftKind}）。${findings.length ? '\n附加提示：\n' + findings.join('\n') : ''}`
+      : `❌ 本地校验发现以下问题，请在最终输出前修正：\n${findings.join('\n')}`;
+    return { content: report, meta: { ok, kind: draftKind, issues: findings.length } };
   }
 
   async function prepareContext({ alreadyReadFiles = [], onEvent = () => {}, signal = agentSignal } = {}) {
@@ -403,6 +598,11 @@ function createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocu
     } else if (mainKind === 'shotlist') {
       const script = await material(current, 'script', currentMatches, '本集剧本');
       if (script) sections.push(`【本集剧本：核对本集镜头事实和对白】\n${script}`);
+      const outline = alreadyHasMaterial('outline') ? '' : await material(current, 'outline', currentMatches, '本集大纲');
+      if (outline) sections.push(`【本集大纲：核对情绪节奏与收尾钩子】\n${outline.slice(0, 6000)}`);
+    } else if (kind === 'shotlist' || kind === 'pair') {
+      const outline = alreadyHasMaterial('outline') ? '' : await material(current, 'outline', currentMatches, '本集大纲');
+      if (outline) sections.push(`【本集大纲：核对分场重点与节奏落点】\n${outline.slice(0, 6000)}`);
     }
     const all = [...new Set((project.episodes || []).map((item) => Number(item.number)).filter(Number.isFinite))].sort((a, b) => a - b);
     const index = all.findIndex((number) => number === current);
@@ -433,12 +633,16 @@ function createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocu
         chars += String(value).trim().length;
       }
     }
+    const memoryRootDir = path.join(root, '07 AI规则与记忆');
     const memoryPaths = [];
-    for (const file of await collectTextFiles(path.join(root, '07 AI规则与记忆'))) {
+    for (const file of await collectTextFiles(memoryRootDir)) {
       assertActive(signal);
-      if (file.name !== '导演台-项目记忆.txt') continue;
-      const content = await read(file.path, '项目记忆文件');
-      if (content.trim()) memoryParts.push(`【${relativeLabel(root, file.path)}】\n${content}`);
+      if (backupLike(file.name)) continue;
+      const inRootOfRules = path.dirname(file.path).toLowerCase() === memoryRootDir.toLowerCase();
+      const isNamedMemory = file.name === '导演台-项目记忆.txt' || /(记忆|人物|设定|红线|世界观|禁忌)/.test(file.name);
+      if (!inRootOfRules || !isNamedMemory) continue;
+      const content = await read(file.path, '项目记忆与设定文件');
+      if (content.trim()) memoryParts.push(`【${relativeLabel(root, file.path)}】\n${content.slice(0, 20000)}`);
       if (preparedFiles.has(keyOf(file.path))) memoryPaths.push(relativeLabel(root, file.path));
     }
     const memory = { content: memoryParts.join('\n\n'), meta: { paths: memoryPaths, chars: memoryParts.join('\n\n').length } };
@@ -447,6 +651,13 @@ function createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocu
     } else missing.push('项目、人物和连续性记忆（尚未填写）');
     announce({ type: 'tool-done', name: 'read_project_memory', args: {}, ...memory.meta, stage: 'preparing' });
     completedCalls.set('read_project_memory:{}', { label: '项目、人物和连续性记忆', meta: memory.meta });
+
+    // Inject compact asset naming/consistency summary from 06 资产 / 制作资产库 for character/scene/prop fidelity.
+    const assetSummary = await getEpisodeAssets({ episode: current });
+    if (assetSummary.meta?.paths?.length) {
+      sections.push(`【本集可用资产规范摘要（人物/场景/道具统一命名；完整提示词可按需调用 get_episode_assets 或 read_project_file）】\n${assetSummary.content.slice(0, 12000)}`);
+      for (const p of assetSummary.meta.paths) filesRead.push(p);
+    }
 
     const relatedCategories = kind === 'script' ? ['script', 'shared'] : ['storyboard', 'shared'];
     for (const doc of (project.referenceDocuments || []).filter((item) => item.enabled !== false
@@ -503,11 +714,17 @@ function createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocu
     }
     else if (name === 'read_project_memory') result = await readMemory();
     else if (name === 'read_configured_document') result = await readConfigured(args);
+    else if (name === 'search_project_text') result = await searchProjectText(args);
+    else if (name === 'read_file_slice') result = await readFileSlice(args);
+    else if (name === 'get_episode_assets') result = await getEpisodeAssets(args);
+    else if (name === 'verify_draft') result = await verifyDraftTool(args);
     else if (!result) throw new Error(`未知只读工具：${name}`);
-    completedCalls.set(cacheKey, {
-      label: result?.meta?.path || result?.meta?.paths?.join('、') || name,
-      meta: result?.meta || {}
-    });
+    if (name !== 'verify_draft') {
+      completedCalls.set(cacheKey, {
+        label: result?.meta?.path || result?.meta?.paths?.join('、') || name,
+        meta: result?.meta || {}
+      });
+    }
     return result;
   }
 

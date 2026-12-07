@@ -469,7 +469,7 @@ html[data-theme] .button.quiet[data-ui-done="true"] {
 .replace-steps::after {
   width: calc((100% - 16px) * var(--step-progress, 0) / 100);
   background: var(--green);
-  transition: width 280ms var(--ui-ease);
+  transition: opacity var(--motion-state, 200ms) var(--motion-ease-out, ease);
 }
 :is(.wizard-steps, .replace-steps) span {
   display: inline-flex;

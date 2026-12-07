@@ -250,24 +250,15 @@ body {
   border: 1px solid var(--studio-border);
 }
 .membership-chip {
-  border-radius: 999px !important;
-  padding: 5px 12px !important;
-  border: 1px solid color-mix(in srgb, var(--studio-gold) 34%, var(--studio-border)) !important;
-  background: color-mix(in srgb, var(--studio-gold) 10%, var(--studio-card)) !important;
-  color: var(--ink) !important;
-  box-shadow: var(--studio-specular);
+  border-radius: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--ink);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.membership-chip::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--studio-gold);
-  box-shadow: 0 0 0 3px var(--studio-gold-soft);
 }
 
 /* --- Tactile Capsule Tracks (Leaf Tabs / Theme Switcher / Asset Filters) --- */
@@ -639,7 +630,7 @@ html[data-theme] .asset-filters[data-ui-glide-ready="true"] .asset-filter.active
   border-radius: 999px;
   background: #ffffff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
-  transition: transform 240ms var(--ui-spring, cubic-bezier(.3, 1.45, .5, 1)), width 160ms ease;
+  transition: transform var(--motion-tabs, 220ms) var(--motion-ease-expand, cubic-bezier(.32, .72, 0, 1));
 }
 .check-setting-row input[type="checkbox"]:checked,
 .api-smart-read input[type="checkbox"]:checked {
@@ -894,7 +885,7 @@ html[data-theme] .project-entry:hover {
 }
 .asset-batch-progress-seg {
   border-radius: 999px;
-  transition: width 360ms var(--ui-ease, ease);
+  transition: opacity var(--motion-state, 200ms) var(--motion-ease-out, ease);
 }
 .asset-batch-toolbar {
   padding: 12px 14px;

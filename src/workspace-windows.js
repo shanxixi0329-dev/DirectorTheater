@@ -9,7 +9,7 @@ const labels = {
   'director-home': '制作总览', 'shot-studio': '镜头工作台', automation: '自动制作', generate: '生成', project: '项目文件',
   outline: '大纲', script: '剧本', shotlist: '分镜', storyboard: '提示词', 'quality-center': '检查与优化',
   assets: '素材', 'html-relationships': '人物关系网', 'html-assets': '素材可视化', 'html-post': '后期剪辑可视化',
-  'html-other': '其他 HTML 资料', review: '审片', 'review-notes': '审片意见', rules: '规则与设置',
+  'html-other': '其他 HTML 资料', review: '审片', 'review-notes': '审片意见', rules: '项目规则',
   home: '首页', workbench: '工作台', production: '制作', quality: '检查', export: '导出'
 };
 function createWorkspaceWindows({ BrowserWindow, screen, dialog, shell, smokeMode, beforeClose, isBusy, isWindowBusy = () => false, cancelWork, onClosed }) {
@@ -25,7 +25,19 @@ function createWorkspaceWindows({ BrowserWindow, screen, dialog, shell, smokeMod
     return live().map(({ win, meta, number }) => ({ id: win.id, number, ...meta, focused: win.isFocused(), visible: win.isVisible(), minimized: win.isMinimized(),
       screen: displays.findIndex(display => display.id === screen.getDisplayMatching(win.getBounds()).id) + 1 }));
   }
+  let announceTimer = null;
   function announce() { broadcast('workspace:windows', list()); }
+  function announceDebounced() {
+    if (announceTimer) clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => { announceTimer = null; announce(); }, 120);
+  }
+  function evalWithTimeout(webContents, script, timeoutMs = 2000, fallback = null) {
+    if (!webContents || webContents.isDestroyed()) return Promise.resolve(fallback);
+    return Promise.race([
+      webContents.executeJavaScript(script),
+      new Promise(resolve => setTimeout(() => resolve(fallback), timeoutMs))
+    ]);
+  }
   function update(sender, value = {}) {
     const entry = get(sender);
     if (!entry) return;
@@ -51,7 +63,7 @@ function createWorkspaceWindows({ BrowserWindow, screen, dialog, shell, smokeMod
     const win = new BrowserWindow({ icon: path.join(__dirname, 'assets/brand-v008/app-icon.ico'),
       x: Math.round(x), y: Math.round(y), width, height, minWidth: Math.min(860, area.width), minHeight: Math.min(620, area.height),
       backgroundColor: '#151817', titleBarStyle: 'hiddenInset', show: false,
-      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false, spellcheck: false, enableWebSQL: false, backgroundThrottling: true } });
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, enableWebSQL: false, backgroundThrottling: true } });
     const entry = { win, bootstrap, meta: { view: bootstrap.view, projectPath: bootstrap.projectPath }, number: ++sequence, allowed: false, prompting: false };
     const senderId = win.webContents.id;
     windows.set(win.id, entry);
@@ -59,7 +71,8 @@ function createWorkspaceWindows({ BrowserWindow, screen, dialog, shell, smokeMod
       const direction = command === 'browser-backward' ? -1 : command === 'browser-forward' ? 1 : 0;
       if (direction && !win.webContents.isDestroyed()) win.webContents.send('workspace:episode-step', direction);
     });
-    for (const event of ['focus', 'hide', 'show', 'minimize', 'restore', 'moved']) win.on(event, announce);
+    for (const event of ['focus', 'hide', 'show', 'minimize', 'restore']) win.on(event, announce);
+    win.on('moved', announceDebounced);
     const windowId = win.id;
     win.on('closed', () => { windows.delete(windowId); onClosed(win, senderId); announce(); });
     win.on('close', event => {
@@ -69,8 +82,8 @@ function createWorkspaceWindows({ BrowserWindow, screen, dialog, shell, smokeMod
       entry.prompting = true;
       void (async () => {
         try {
-          await win.webContents.executeJavaScript('typeof directorFlushEpisodePosition === "function" ? directorFlushEpisodePosition() : null').catch(() => {});
-          const state = await win.webContents.executeJavaScript('typeof directorCloseState === "function" ? directorCloseState() : ({dirty:false,running:false})');
+          await evalWithTimeout(win.webContents, 'typeof directorFlushEpisodePosition === "function" ? directorFlushEpisodePosition() : null', 1500, null).catch(() => {});
+          const state = await evalWithTimeout(win.webContents, 'typeof directorCloseState === "function" ? directorCloseState() : ({dirty:false,running:false})', 2000, { dirty: false, running: false });
           const visibleWindows = live().filter(item => item.win.isVisible());
           const lastVisible = live().length === 1 || (win.isVisible() && visibleWindows.length <= 1);
           const hiddenOthers = live().filter(item => item.win !== win && !item.win.isVisible());
@@ -109,7 +122,7 @@ function createWorkspaceWindows({ BrowserWindow, screen, dialog, shell, smokeMod
       entry.prompting = true;
       void (async () => {
         try {
-          const state = await win.webContents.executeJavaScript('directorCloseState()');
+          const state = await evalWithTimeout(win.webContents, 'typeof directorCloseState === "function" ? directorCloseState() : ({dirty:false,running:false})', 2000, { dirty: false, running: false });
           if (state.running || isWindowBusy(win)) {
             await dialog.showMessageBox(win, { type: 'info', title: '任务仍在运行', message: '当前窗口还有任务，请等待任务完成后再刷新。', buttons: ['继续工作'] });
             return;

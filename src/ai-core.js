@@ -155,8 +155,46 @@ function readGatewayJson(endpoint, { apiKey = '', timeoutMs = 2500, signal } = {
   });
 }
 
-function scriptCompletionOptions(config, kind, magpieEffort) {
-  if (config.provider !== 'magpie' || kind !== 'script') return {};
+const { AI_TIERS, normalizeTier, getTierPolicy } = require('./ai-agent-engine');
+
+function isReasoningCapableModel(config) {
+  const id = String(config?.model || '').toLowerCase();
+  if (!id) return false;
+  return /(^|\/)(o1|o3|o4|gpt-5|gpt-6|codex\/|auto\/gpt-5|auto\/gpt-6|deepseek-reasoner|deepseek-r1|qwq|glm-5)/.test(id)
+    || /reasoner|thinking/i.test(id);
+}
+
+function pickNearestSupportedEffort(levels, desired) {
+  if (!Array.isArray(levels) || !levels.length) return '';
+  if (levels.includes(desired)) return desired;
+  if (levels.length === 1) return levels[0];
+  const order = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  const idx = order.indexOf(String(desired || '').toLowerCase());
+  if (idx < 0) return levels[levels.length - 1];
+  let best = '';
+  let bestDist = Infinity;
+  for (const lv of levels) {
+    const lIdx = order.indexOf(String(lv).toLowerCase());
+    if (lIdx < 0) continue;
+    const dist = Math.abs(lIdx - idx);
+    if (dist < bestDist || (dist === bestDist && lIdx > order.indexOf(best))) {
+      bestDist = dist;
+      best = lv;
+    }
+  }
+  return best || levels[levels.length - 1];
+}
+
+function completionOptionsForTask(config, kind = 'script', magpieEffort, { strictEffort = false } = {}) {
+  const tier = getTierPolicy(config?.aiTier, kind === 'script' || kind === 'shotlist' || kind === 'storyboard' || kind === 'pair' ? 'deep' : 'standard');
+  const stopMarker = ['script', 'shotlist', 'storyboard', 'pair'].includes(kind) ? SCRIPT_COMPLETION_MARKER : '';
+  if (config?.provider !== 'magpie') {
+    return {
+      readingReasoningEffort: tier.readingEffort,
+      finalReasoningEffort: tier.finalEffort,
+      ...(stopMarker ? { stopMarker } : {})
+    };
+  }
   const selection = validEffort(magpieEffort) || validEffort(config.magpieReasoningEffort) || 'auto';
   let catalog;
   return {
@@ -164,27 +202,43 @@ function scriptCompletionOptions(config, kind, magpieEffort) {
       const models = await (catalog ||= fetchGatewayModels(config.baseUrl, { apiKey: config.apiKey, signal }));
       if (signal?.aborted) throw new ApiError('本次任务已取消。');
       const levels = models.reasoningLevels?.[config.model];
-      if (selection !== 'auto' && (!Array.isArray(levels) || !levels.includes(selection))) {
+      if (strictEffort && selection !== 'auto' && (!Array.isArray(levels) || !levels.includes(selection))) {
         const reason = models.online ? `模型「${config.model}」未声明支持 ${selection}` : '无法读取 Magpie 的思考档位';
         throw new ApiError(`${reason}。请在接口配置中重新选择思考强度。`);
       }
       return models;
     },
-    readingReasoningEffort: selection === 'auto' ? 'medium' : selection,
-    finalReasoningEffort: selection === 'auto' ? 'high' : selection,
-    stopMarker: SCRIPT_COMPLETION_MARKER
+    readingReasoningEffort: selection === 'auto' ? tier.readingEffort : selection,
+    finalReasoningEffort: selection === 'auto' ? tier.finalEffort : selection,
+    ...(stopMarker ? { stopMarker } : {})
   };
+}
+
+function scriptCompletionOptions(config, kind, magpieEffort) {
+  if (config.provider !== 'magpie' || kind !== 'script') return {};
+  return completionOptionsForTask(config, 'script', magpieEffort, { strictEffort: true });
 }
 
 async function reasoningRequest(config, options) {
   const desired = options.reasoningEffort || 'high';
   const deepseek = config.provider === 'deepseek' || /deepseek/i.test(String(config.model || ''));
   if (config.provider !== 'magpie') {
-    return { effort: deepseek ? desired : '', thinking: deepseek, reason: '' };
+    if (desired === 'provider-default') return { effort: '', thinking: false, reason: '' };
+    if (deepseek) return { effort: desired, thinking: true, reason: '' };
+    if ((config.provider === 'openai' || config.provider === 'custom') && isReasoningCapableModel(config)) {
+      return { effort: desired, thinking: false, reason: '' };
+    }
+    return { effort: '', thinking: false, reason: '' };
   }
   if (desired === 'provider-default') return { effort: '', thinking: false, reason: '已选择服务商默认档位' };
   if (!options.magpieCatalog) {
-    return { effort: deepseek ? desired : '', thinking: deepseek, reason: '' };
+    // Allow direct Magpie calls from automation/quality/assistant/director to still pass valid reasoning_effort
+    // when the model is known to be reasoning-capable or deepseek.
+    if (deepseek) return { effort: desired, thinking: true, reason: '' };
+    if (isReasoningCapableModel(config) && options.reasoningEffort) {
+      return { effort: desired, thinking: false, reason: '' };
+    }
+    return { effort: '', thinking: false, reason: '' };
   }
   const catalog = await options.magpieCatalog(options);
   const levels = catalog.reasoningLevels?.[config.model];
@@ -192,7 +246,15 @@ async function reasoningRequest(config, options) {
     return { effort: '', thinking: false, reason: catalog.online ? '模型清单未声明可用思考档位' : '未能读取网关模型能力' };
   }
   if (levels.length === 1) return { effort: levels[0], thinking: false, reason: '' };
-  if (!levels.includes(desired)) return { effort: '', thinking: false, reason: `模型清单未声明支持 ${desired}` };
+  if (!levels.includes(desired)) {
+    // For explicit auto-tier fallback on non-script tasks, map to nearest supported level;
+    // preserve exact strict script behavior when strictLevelMatch !== false.
+    if (options.nearestEffortFallback) {
+      const nearest = pickNearestSupportedEffort(levels, desired);
+      return { effort: nearest, thinking: false, reason: nearest ? `已自动适配模型支持档位 ${nearest}` : `模型清单未声明支持 ${desired}` };
+    }
+    return { effort: '', thinking: false, reason: `模型清单未声明支持 ${desired}` };
+  }
   return { effort: desired, thinking: false, reason: '' };
 }
 
@@ -255,6 +317,7 @@ function normalizeRunnerConfig(project) {
     model: String(raw.model || preset.models[0] || ''),
     apiKey: String(raw.apiKey || ''),
     ...(provider === 'magpie' ? { magpieReasoningEffort: validEffort(raw.magpieReasoningEffort) || 'auto' } : {}),
+    aiTier: normalizeTier(raw.aiTier, 'deep'),
     temperature: clampNumber(raw.temperature, 0, 2, 0.7),
     // 这是单次请求给服务商的窗口大小。总生成量不设上限；被截断会自动续写。
     maxTokens: Number.isFinite(requestedMaxTokens) && requestedMaxTokens >= 256
@@ -388,8 +451,15 @@ function requestOnce(config, messages, options = {}) {
     stream: streaming
   };
   if (requestReasoning.thinking) payload.thinking = { type: 'enabled' };
-  else payload.temperature = temperature ?? config.temperature;
+  else if (!requestReasoning.effort && !isReasoningCapableModel(config)) {
+    payload.temperature = temperature ?? config.temperature;
+  } else if (temperature !== undefined) {
+    payload.temperature = temperature;
+  }
   if (requestReasoning.effort) payload.reasoning_effort = requestReasoning.effort;
+  if (options.responseFormat && PROVIDERS[config.provider]?.supportsJsonMode) {
+    payload.response_format = options.responseFormat;
+  }
   if (streaming && ['magpie', 'deepseek', 'openai'].includes(config.provider)) payload.stream_options = { include_usage: true };
   if (Array.isArray(tools) && tools.length) {
     payload.tools = tools;
@@ -663,6 +733,10 @@ async function chatCompletion(config, messages, options = {}) {
   let totalAttempts = 0;
   const stopMarker = String(options.stopMarker || '').trim();
 
+  const maxAttempts = Math.max(1, Number(options.maxAttempts ?? config.maxAttempts ?? DEFAULT_MAX_ATTEMPTS) || DEFAULT_MAX_ATTEMPTS);
+  const maxContinuations = Math.max(1, Number(options.maxContinuations ?? 6) || 6);
+  let activeResponseFormat = options.responseFormat || null;
+
   while (true) {
     let result = null;
     let retryAttempt = 0;
@@ -671,7 +745,7 @@ async function chatCompletion(config, messages, options = {}) {
       retryAttempt += 1;
       totalAttempts += 1;
       try {
-        result = await requestOnce(config, history, { ...options, requestReasoning });
+        result = await requestOnce(config, history, { ...options, responseFormat: activeResponseFormat, requestReasoning });
         const report = options.magpieCatalog && !result.actualEffort
           ? await magpieRequestReport(config, result, options.signal) : null;
         if (options.signal?.aborted) throw new ApiError('本次任务已取消。');
@@ -684,10 +758,15 @@ async function chatCompletion(config, messages, options = {}) {
           visibleSummary: result.reasoning, report, finishReason: result.finishReason });
         assertResponseModel(config.model, result.responseModel || result.gatewayModel);
       } catch (error) {
-        if (!(error instanceof ApiError) || !error.retryable) throw error;
+        // Graceful degrade if a gateway/provider rejects response_format with HTTP 400.
+        if (activeResponseFormat && error instanceof ApiError && error.status === 400 && /response_format|json_object|json_schema/i.test(error.body || error.message)) {
+          activeResponseFormat = null;
+          continue;
+        }
+        if (!(error instanceof ApiError) || !error.retryable || retryAttempt >= maxAttempts) throw error;
         const wait = Math.min(RETRY_MAX_MS, error.retryAfterMs || RETRY_BASE_MS * 2 ** Math.min(retryAttempt - 1, 8));
         options.onEvent?.({
-          type: 'retry', attempt: retryAttempt, waitMs: wait, reason: error.message,
+          type: 'retry', attempt: retryAttempt, maxAttempts, waitMs: wait, reason: error.message,
           nextReasoningEffort: requestReasoning.effort || 'provider-default'
         });
         await sleep(wait, options.signal);
@@ -726,6 +805,9 @@ async function chatCompletion(config, messages, options = {}) {
     }
 
     continuationCount += 1;
+    if (continuationCount > maxContinuations) {
+      throw new ApiError(`模型续写已达上限（${maxContinuations} 次）仍未完整结束，请调大单次最大输出或拆分任务。`);
+    }
     options.onEvent?.({
       type: 'output-continuation',
       continuation: continuationCount,
@@ -857,20 +939,31 @@ async function runToolAgent(options = {}) {
     });
 
     if (!toolCalls.length) {
-      if (finishToolName && finalInstruction) {
+      const candidateText = String(result.content || '').trim();
+      const hasStopMarker = Boolean(stopMarker && candidateText.includes(stopMarker));
+      const directDeliverable = Boolean(
+        options.acceptDirectDeliverable && (hasStopMarker || (typeof options.isDeliverable === 'function' && options.isDeliverable(candidateText)))
+      );
+      if (finishToolName && finalInstruction && !directDeliverable) {
         return finishWithOneProduct({
           turn,
-          summary: String(result.content || '').trim() || '模型已确认资料足够。',
+          summary: candidateText || '模型已确认资料足够。',
           forced: true
         });
       }
+      if (directDeliverable && candidateText) {
+        onEvent({ type: 'agent-direct-deliverable', turn, contentLength: candidateText.length });
+      }
       return {
         ...result,
+        content: hasStopMarker ? candidateText.slice(0, candidateText.indexOf(stopMarker)).trimEnd() : candidateText,
         reasoning: totalReasoning,
         usage: totalUsage || result.usage,
         responseModel,
         agent: {
           enabled: true,
+          staged: !directDeliverable,
+          directDeliverable,
           turns: turn,
           toolCalls: toolHistory.length,
           filesRead: [...new Set(filesRead)],
@@ -976,12 +1069,28 @@ class Conversation {
 
   messages(nextUserText) {
     const list = [];
+    const nextStr = nextUserText !== undefined ? String(nextUserText) : '';
+    const budget = Math.max(20000, Number(this.maxContextChars) || 900000);
+    let fixedChars = this.system.length + nextStr.length;
+    // Evict oldest turns if cumulative history exceeds maxContextChars budget.
+    const kept = [];
+    let historyChars = 0;
+    for (let i = this.turns.length - 1; i >= 0; i -= 1) {
+      const turn = this.turns[i];
+      const cost = turn.user.length + turn.assistant.length;
+      if (fixedChars + historyChars + cost > budget && kept.length > 0) {
+        this.dropped += (i + 1);
+        break;
+      }
+      kept.unshift(turn);
+      historyChars += cost;
+    }
     if (this.system) list.push({ role: 'system', content: this.system });
-    for (const turn of this.turns) {
+    for (const turn of kept) {
       list.push({ role: 'user', content: turn.user });
       list.push({ role: 'assistant', content: turn.assistant });
     }
-    if (nextUserText !== undefined) list.push({ role: 'user', content: String(nextUserText) });
+    if (nextUserText !== undefined) list.push({ role: 'user', content: nextStr });
     return list;
   }
 
@@ -1037,6 +1146,9 @@ function modelFamily(model) {
 }
 
 function assertResponseModel(requestedModel, responseModel) {
+  const reqId = String(requestedModel || '').toLowerCase();
+  // Magpie virtual routers (auto/*, group/*) legitimately route across flash/pro backends.
+  if (reqId.startsWith('auto/') || reqId.startsWith('group/')) return;
   const requested = modelFamily(requestedModel);
   const actual = modelFamily(responseModel);
   if (requested && actual && requested !== actual) {
@@ -2038,7 +2150,11 @@ module.exports = {
   defaultProviderId,
   defaultValidationChecks,
   isLocalGatewayUrl,
+  isReasoningCapableModel,
+  AI_TIERS,
+  normalizeTier,
   fetchGatewayModels,
+  completionOptionsForTask,
   scriptCompletionOptions,
   repairBaseUrl,
   resolveValidationChecks,

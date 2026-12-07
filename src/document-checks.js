@@ -416,4 +416,10 @@ function validateStoryboard(content, script = '', shotlist = '', value = {}) {
 }
 
 
-module.exports = { validateScriptDialogueFidelity, validateLocalScript, validateStoryboard };
+module.exports = {
+  validateScriptDialogueFidelity,
+  validateLocalScript,
+  validateStoryboard,
+  normalizeTagName,
+  extractAtTags
+};

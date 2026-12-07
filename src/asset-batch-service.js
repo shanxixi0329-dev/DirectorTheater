@@ -214,38 +214,38 @@ function createAssetBatchService({archiveLibrary, nativeImage} = {}) {
     catch(error){ if(error.code!=='BATCH_BUSY')throw error; return visible(await disk.loadBatch(disk.batchDir(project,id)),{includePrompts}); }
   }
   async function list(project) {
+    // Lock-free read for listing batches — avoids acquiring exclusive SMB SQLite write locks during UI browsing.
     const result = [];
     for (const id of await disk.listBatchIds(project)) {
-      try { result.push({ id, ...(await inspect(project, id, { includePrompts: false })) }); }
-      catch (error) { result.push({ id, error: error.message || String(error) }); }
+      try {
+        const batch = await disk.loadBatch(disk.batchDir(project, id));
+        result.push({ id, ...visible(batch, { includePrompts: false }) });
+      } catch (error) {
+        result.push({ id, error: error.message || String(error) });
+      }
     }
     return result;
   }
   async function preview(project, id, jobId, { thumbnail = false, maxWidth = 420 } = {}) {
-    const readPreview = async batch => {
-      const card = batch.cards.get(jobId);
-      if (!card?.stage_path) throw Error('当前任务还没有暂存图片');
-      const bytes = await disk.checked(disk.within(batch.dir, card.stage_path), card.sha256);
-      if (thumbnail && nativeImage?.createFromBuffer) {
-        try {
-          const img = nativeImage.createFromBuffer(bytes);
-          if (img && !img.isEmpty()) {
-            const size = img.getSize();
-            const thumb = size.width > maxWidth ? img.resize({ width: maxWidth, quality: 'good' }) : img;
-            const jpeg = thumb.toJPEG(82);
-            if (jpeg?.length) {
-              return { dataUrl: 'data:image/jpeg;base64,' + jpeg.toString('base64'), sha256: card.sha256, dimensions: card.dimensions, thumbnail: true };
-            }
+    // Lock-free read for thumbnail/full preview — verifies SHA-256 directly without blocking on SQLite locks.
+    const batch = await disk.loadBatch(disk.batchDir(project, id));
+    const card = batch.cards.get(jobId);
+    if (!card?.stage_path) throw Error('当前任务还没有暂存图片');
+    const bytes = await disk.checked(disk.within(batch.dir, card.stage_path), card.sha256);
+    if (thumbnail && nativeImage?.createFromBuffer) {
+      try {
+        const img = nativeImage.createFromBuffer(bytes);
+        if (img && !img.isEmpty()) {
+          const size = img.getSize();
+          const thumb = size.width > maxWidth ? img.resize({ width: maxWidth, quality: 'good' }) : img;
+          const jpeg = thumb.toJPEG(82);
+          if (jpeg?.length) {
+            return { dataUrl: 'data:image/jpeg;base64,' + jpeg.toString('base64'), sha256: card.sha256, dimensions: card.dimensions, thumbnail: true };
           }
-        } catch { /* Fall back to original PNG below. */ }
-      }
-      return { dataUrl: 'data:image/png;base64,' + bytes.toString('base64'), sha256: card.sha256, dimensions: card.dimensions };
-    };
-    try { return await mutate(project, id, null, readPreview); }
-    catch (error) {
-      if (error.code !== 'BATCH_BUSY') throw error;
-      return readPreview(await disk.loadBatch(disk.batchDir(project, id)));
+        }
+      } catch { /* Fall back to original PNG below. */ }
     }
+    return { dataUrl: 'data:image/png;base64,' + bytes.toString('base64'), sha256: card.sha256, dimensions: card.dimensions };
   }
   function accept(project,id,jobId) {
     return change(project,id,jobId,async (b,c)=>{

@@ -75,6 +75,7 @@ function aiRunnerOf(project) {
     model: String(raw.model || ''),
     apiKey: String(raw.apiKey || ''),
     magpieReasoningEffort: raw.magpieReasoningEffort || 'auto',
+    aiTier: ['fast', 'standard', 'deep', 'agent'].includes(String(raw.aiTier || '').toLowerCase()) ? String(raw.aiTier).toLowerCase() : 'deep',
     temperature: Number.isFinite(Number(raw.temperature)) ? Number(raw.temperature) : 0.7,
     maxTokens: Number(raw.maxTokens) || 65536,
     timeoutMs: Number(raw.timeoutMs) || 180000,
@@ -85,8 +86,8 @@ function aiRunnerOf(project) {
   };
 }
 
-async function aiEnsureProviders() {
-  if (aiProvidersLoaded) return aiProviders;
+async function aiEnsureProviders(force = false) {
+  if (aiProvidersLoaded && !force) return aiProviders;
   try {
     const list = await window.directorApi.aiProviders();
     if (Array.isArray(list) && list.length) aiProviders = list;
@@ -268,26 +269,37 @@ function renderAiPanel(embedded = false) {
   const outlineName = state.project?.activeFiles?.outline?.split(/[\\/]/).at(-1)
     || (state.project?.outline?.content?.trim() ? `第${directorEpisodeSlots.label(state.project, state.project.currentEpisode)}集大纲（未保存）` : '本集尚未填写');
 
+  const tierOptions = [
+    ['fast', '快速模式 · 低延迟轻量问答与微调'],
+    ['standard', '标准模式 · 常规大纲、资产与质量审查'],
+    ['deep', '深度模式 · 剧本/分镜/提示词 + 本地自检修复（推荐）'],
+    ['agent', 'Agent 模式 · 跨集检索、多轮核对与复杂改稿']
+  ];
   return `<div class="api-panel ${embedded ? 'embedded' : ''}">
-    ${embedded ? '' : '<div class="page-head"><div><div class="eyebrow">LLM API · DIRECT</div><h1>API 生成</h1><p>选择服务商和模型，再按下面两套固定输入生成。</p></div></div>'}
+    ${embedded ? '' : '<div class="page-heading"><div><h1>API 与智能引擎配置</h1><p class="lead">配置服务商、模型与能力档位，所有生成与审稿共用本套引擎。</p></div></div>'}
     <article class="card">
-      <div class="card-title"><h2>接口配置</h2><span class="badge">实际模型会写入成品</span></div>
+      <div class="card-title"><h2>接口与能力配置</h2><span class="badge">实际模型会写入成品</span></div>
       <div class="grid two">
         <div class="field"><label>服务商</label><select id="ai-provider">${aiProviders.map((item) => `<option value="${item.id}" ${runner.provider === item.id ? 'selected' : ''}>${escapeHTML(item.label)}</option>`).join('')}</select></div>
-        <div class="field"><label for="ai-model">模型</label>${modelControl}${runner.provider !== 'magpie' ? '<p class="hint">DeepSeek 模型请求高强度思考（high），Flash 与 Pro 按接口返回的模型 ID 核对。</p>' : ''}</div>
+        <div class="field"><label for="ai-model">模型</label>${modelControl}${runner.provider === 'deepseek' ? '<p class="hint">DeepSeek 模型按所选档位启用思考，Flash 与 Pro 按接口返回的模型 ID 核对。</p>' : ''}</div>
+        <div class="field wide"><label for="ai-tier">AI 能力档位</label><select id="ai-tier">${tierOptions.map(([id, label]) => `<option value="${id}" ${(runner.aiTier || 'deep') === id ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}</select><p class="hint">根据任务复杂度自动匹配思考强度、上下文深度、只读检索工具与本地校验自修轮数。</p></div>
         ${runner.provider === 'magpie' ? `<div class="field wide"><label for="ai-magpie-reasoning-effort">剧本思考强度</label><select id="ai-magpie-reasoning-effort" aria-describedby="ai-magpie-reasoning-hint">${[...new Set(['auto', 'provider-default', runner.magpieReasoningEffort || 'auto'])].map(effort => `<option value="${escapeHTML(effort)}" ${effort === (runner.magpieReasoningEffort || 'auto') ? 'selected' : ''}>${escapeHTML(aiReasoningEffortLabel(effort))}</option>`).join('')}</select><p class="hint" id="ai-magpie-reasoning-hint" aria-live="polite">正在读取 Magpie 模型档位…</p></div>` : ''}
         <div class="field wide"><label>API 地址</label><input id="ai-base-url" value="${escapeHTML(runner.baseUrl || preset.baseUrl)}" placeholder="${escapeHTML(preset.baseUrl)}" /></div>
         <div class="field wide"><label>API Key${preset.localGateway ? '（本机 Magpie 网关可留空）' : ''}</label><div class="ui-password-wrap"><input id="ai-api-key" type="password" value="${escapeHTML(runner.apiKey)}" placeholder="${preset.localGateway ? '本机网关无需 API Key，留空即可' : 'sk-...'}" autocomplete="off" />${window.DirectorUIMotion?.passwordEyeButtonHtml?.() || ''}</div></div>
-        <div class="field wide"><label>每个对话处理几集</label><input id="ai-cap" type="number" min="1" max="50" step="1" value="${runner.conversationCap}" /><p class="hint">填 1：每生成一集都开启新对话；填 2、3、5 等：处理相应集数后再换新对话。可填写 1–50。</p></div>
+        <div class="field wide"><label>每个对话处理几集</label><input id="ai-cap" type="number" min="1" max="50" step="1" value="${runner.conversationCap}" /><p class="hint">填 1：每集开启新对话；填 2–5：连续处理多集后再轮换，兼顾连贯性与上下文成本。</p></div>
       </div>
-      <input id="ai-temperature" type="hidden" value="${runner.temperature}" />
-      <input id="ai-max-tokens" type="hidden" value="${runner.maxTokens}" />
-      <input id="ai-timeout" type="hidden" value="${Math.round(runner.timeoutMs / 1000)}" />
-      <input id="ai-max-attempts" type="hidden" value="${runner.maxAttempts}" />
-      <input id="ai-max-context" type="hidden" value="${runner.maxContextChars}" />
-      <label class="api-smart-read"><input id="ai-smart-read" type="checkbox" ${runner.smartRead !== false ? 'checked' : ''} /> <strong>逐集智能读取</strong>：剧本、分镜、提示词及合并任务，单集和批量都逐集核对资料。本集原文或剧本是事实依据，前后集用于连续性，项目记忆和配置仅作参照；保留你选择的要求文件和手输要求。接口不支持读取工具时，使用已准备的关联资料继续生成。</label>
+      <details class="ai-advanced-params" style="margin-top:10px"><summary class="hint" style="cursor:pointer;user-select:none">高级参数（单次输出上限 / 超时 / 重试 / 上下文预算 / 温度）</summary>
+        <div class="grid two" style="margin-top:10px">
+          <div class="field"><label for="ai-max-tokens">单次最大输出 Token</label><input id="ai-max-tokens" type="number" min="256" max="200000" step="256" value="${runner.maxTokens}" /></div>
+          <div class="field"><label for="ai-max-context">上下文字符预算</label><input id="ai-max-context" type="number" min="20000" max="6000000" step="10000" value="${runner.maxContextChars}" /></div>
+          <div class="field"><label for="ai-timeout">请求超时（秒）</label><input id="ai-timeout" type="number" min="10" max="900" step="10" value="${Math.round(runner.timeoutMs / 1000)}" /></div>
+          <div class="field"><label for="ai-max-attempts">失败最大重试次数</label><input id="ai-max-attempts" type="number" min="1" max="10" step="1" value="${runner.maxAttempts}" /></div>
+          <div class="field"><label for="ai-temperature">采样温度（推理模型自动忽略）</label><input id="ai-temperature" type="number" min="0" max="2" step="0.05" value="${runner.temperature}" /></div>
+        </div>
+      </details>
+      <label class="api-smart-read"><input id="ai-smart-read" type="checkbox" ${runner.smartRead !== false ? 'checked' : ''} /> <strong>逐集智能读取与本地自检</strong>：自动读取本集原文/大纲/资产规范与前后集参考，支持跨集搜索与交稿前本地质检修复。</label>
       ${testResult}
-      <div class="form-actions" style="margin-top:14px"><button class="button" data-action="ai-save-config">保存配置</button><button class="button secondary" data-action="ai-test">测试连接</button></div>
+      <div class="form-actions" style="margin-top:14px"><button class="button" data-action="ai-save-config">保存配置</button><button class="button secondary" data-action="ai-test" ${state.aiTesting ? 'disabled' : ''}>${state.aiTesting ? '测试中…' : '测试连接'}</button><button class="button quiet" data-action="ai-refresh-providers">刷新模型列表</button></div>
     </article>
     <article class="card" style="margin-top:16px">
       <div class="card-title"><h2>当前使用的提示词与输入</h2><span class="badge">可直接切换或自定义修改</span></div>
@@ -307,6 +319,7 @@ function aiReadConfigInputs() {
     model: document.querySelector('#ai-model')?.value?.trim() || preset.models[0] || '',
     apiKey: document.querySelector('#ai-api-key')?.value?.trim() || '',
     magpieReasoningEffort: document.querySelector('#ai-magpie-reasoning-effort')?.value || 'auto',
+    aiTier: document.querySelector('#ai-tier')?.value || 'deep',
     temperature: Number(document.querySelector('#ai-temperature')?.value),
     maxTokens: Number(document.querySelector('#ai-max-tokens')?.value),
     timeoutMs: Number(document.querySelector('#ai-timeout')?.value) * 1000,
@@ -346,22 +359,28 @@ async function aiSaveConfig() {
 }
 
 async function aiTestConnection() {
+  if (state.aiTesting) return;
   const runner = aiReadConfigInputs();
   state.aiConfigDraft = runner;
   state.aiTestResult = null;
-  state.workLocked = true;
-  state.workLabel = '正在测试 API 连通性…';
+  state.aiTesting = true;
   render();
   try {
     state.aiTestResult = await window.directorApi.aiTest(state.project, runner);
   } catch (error) {
     state.aiTestResult = { ok: false, reason: error?.message || String(error) };
   } finally {
-    state.workLocked = false;
-    state.workLabel = '';
+    state.aiTesting = false;
     render();
   }
 }
+
+async function aiRefreshProviders() {
+  await aiEnsureProviders(true);
+  render();
+  showToast('已重新探测本机 Magpie 与可用模型列表');
+}
+window.aiRefreshProviders = aiRefreshProviders;
 
 /* ------------------------------------------------------------------ *
  * API 批量任务
@@ -1188,6 +1207,7 @@ async function handleAiAction(action, button) {
   switch (action) {
     case 'ai-save-config': await aiSaveConfig(); return true;
     case 'ai-test': await aiTestConnection(); return true;
+    case 'ai-refresh-providers': await aiRefreshProviders(); return true;
     case 'ai-replace-rule': await aiReplaceRequirement(button.dataset.ruleCategory); return true;
     case 'ai-use-default-builtin': await aiUseDefaultBuiltin(button.dataset.ruleCategory); return true;
     case 'ai-replace-outline': await aiReplaceOutline(); return true;

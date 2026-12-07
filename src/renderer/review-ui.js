@@ -49,7 +49,9 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     if (form && video?.dataset.videoId === s.selected) s.draft = { ...s.draft, text: form.value, prompt: document.querySelector('#review-note-prompt')?.value || s.draft.prompt || '',
       seconds: document.querySelector('#review-note-time').value, category: document.querySelector('#review-note-category').value, shotId:document.querySelector('#review-note-shot')?.value||'' };
     if (form && video?.dataset.videoId === s.selected) s.drafts[s.selected] = { ...s.draft };
-    if (video && view && view() !== 'review') {
+    if (video) {
+      // Always release the previous <video> element's media handle before innerHTML replacement
+      // to prevent Windows file locking and decoder memory growth on re-renders.
       try { video.pause(); video.removeAttribute('src'); video.load(); } catch {}
     }
   }
@@ -154,7 +156,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
         <article class="card review-player-card">
           ${v ? `<div class="review-current-head"><div><h2 title="${e(v.name)}">${e(videoLabel(v))} · ${e(v.name)}</h2><span class="badge ${v.openCount ? 'danger' : v.status === 'passed' ? 'pass' : ''}">${statusLabel(v)}</span></div><label class="review-aspect">画幅 <select id="review-aspect"><option value="auto">原片比例</option>${Array.from(aspectRatios.keys(), ratio => `<option value="${ratio}" ${s.aspect === ratio ? 'selected' : ''}>${ratio}</option>`).join('')}</select></label></div>
           <div class="review-video-stage" aria-label="视频预览">
-            <video id="review-video" data-video-id="${v.id}" src="${e(v.url)}" preload="metadata" controls controlslist="nofullscreen" playsinline style="object-fit:${s.fit}" aria-label="审片视频"></video>
+            <video id="review-video" data-video-id="${v.id}" src="${e(v.url)}" preload="metadata" playsinline style="object-fit:${s.fit}" aria-label="审片视频"></video>
             <button class="button secondary small review-exit-fullscreen" data-action="review-fullscreen">退出全屏</button>
             <div id="review-play-error" hidden>无法解码此视频，可在“更多”中选择“外部播放”。</div>
           </div>${transport}` : '<div class="review-empty"><h2>准备开始审片</h2><p>选择视频文件夹后，在这里播放视频。</p></div>'}
@@ -167,7 +169,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
               <label>类型 <select id="review-note-category" ${disabled}>${['画面', '剧情', '台词', '声音', '字幕', '提示词', '其他'].map(c => `<option ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
               <label>对应镜头 <select id="review-note-shot" ${disabled}><option value="${e(d.shotId || '')}">${e(d.shotLabel || '不绑定镜头')}</option></select></label>
             </div>${d.screenshot ? `<img class="review-draft-image" src="${e(d.screenshot)}" alt="当前意见截图" />` : ''}
-            <div class="field"><label for="review-note-text">问题描述</label><textarea id="review-note-text" rows="2" placeholder="哪里有问题，希望如何调整？" ${disabled}>${e(d.text)}</textarea></div>
+            <div class="field"><label for="review-note-text">问题描述</label><textarea id="review-note-text" rows="3" placeholder="哪里有问题，希望如何调整？" ${disabled}>${e(d.text)}</textarea></div>
             <div class="form-actions"><button class="button" data-action="review-save" ${s.busy || !canEdit() ? 'disabled' : ''}>${s.busy ? '保存中…' : '保存意见'}</button><button class="button quiet" data-action="review-clear" ${disabled}>新建一条</button></div>
           </div><div class="review-video-notes" ${s.notePane === 'history' ? '' : 'hidden'}>${notesHTML(currentNotes)}</div></aside>` : ''}
       </div>
@@ -194,13 +196,25 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
   async function fillShotPicker(s){
     const picker=document.getElementById('review-note-shot'),v=selected(),p=project();
     if(!picker||v?.episode==null||!api.directorSnapshot||!(p?.episodes||[]).some(ep=>Number(ep.number)===Number(v.episode)))return;
-    const videoId=v.id;picker.disabled=true;
+    const videoId=v.id;
+    const cacheKey = `${p.projectPath}:${v.episode}:${s.db?.updatedAt || ''}`;
+    const renderShots = (shots) => {
+      if(picker!==document.getElementById('review-note-shot')||selected()?.id!==videoId)return;
+      picker.innerHTML='<option value="">不绑定镜头</option>'+shots.map(shot=>'<option value="'+e(shot.id)+'">'+e(shot.label)+' · '+e(shot.heading||'分镜表')+' · 第'+shot.line+'行</option>').join('');
+      if(s.draft.shotId&&!shots.some(shot=>shot.id===s.draft.shotId))picker.innerHTML+='<option value="'+e(s.draft.shotId)+'">旧镜头 '+e(s.draft.shotLabel||'')+'（已变化）</option>';
+      picker.value=s.draft.shotId||'';
+      picker.disabled=!canEdit();
+    };
+    if (s._shotCacheKey === cacheKey && Array.isArray(s._shotCache)) {
+      renderShots(s._shotCache);
+      return;
+    }
+    picker.disabled=true;
     try {
       const data=await api.directorSnapshot({...p,currentEpisode:v.episode});
-      if(picker!==document.getElementById('review-note-shot')||selected()?.id!==videoId)return;
-      picker.innerHTML='<option value="">不绑定镜头</option>'+data.shots.map(shot=>'<option value="'+e(shot.id)+'">'+e(shot.label)+' · '+e(shot.heading||'分镜表')+' · 第'+shot.line+'行</option>').join('');
-      if(s.draft.shotId&&!data.shots.some(shot=>shot.id===s.draft.shotId))picker.innerHTML+='<option value="'+e(s.draft.shotId)+'">旧镜头 '+e(s.draft.shotLabel||'')+'（已变化）</option>';
-      picker.value=s.draft.shotId||'';
+      s._shotCacheKey = cacheKey;
+      s._shotCache = Array.isArray(data?.shots) ? data.shots : [];
+      renderShots(s._shotCache);
     } finally {
       if(picker===document.getElementById('review-note-shot'))picker.disabled=!canEdit();
     }

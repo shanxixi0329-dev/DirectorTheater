@@ -61,14 +61,14 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
         </div>
       </section>
       <section class="screening-block screening-model" aria-labelledby="screening-model-title">
-        <h3 id="screening-model-title">模型接口</h3>
+        <div class="screening-model-head"><h3 id="screening-model-title">模型接口</h3>${activeProject?.()?.aiRunner?.baseUrl ? `<button class="button quiet small" data-action="screening-sync-ai" ${!writable() ? 'disabled' : ''}>同步当前项目配置</button>` : ''}</div>
         <div class="field"><label for="screening-endpoint">接口地址</label><input id="screening-endpoint" list="screening-presets" value="${escape(draft.baseUrl)}" spellcheck="false" autocomplete="off" ${!writable() ? 'disabled' : ''}>
           <datalist id="screening-presets">${presets.map(([label, value]) => `<option value="${value}">${label}</option>`).join('')}</datalist></div>
         <div class="field"><label id="screening-model-label" for="${modelNames.length ? 'screening-model-choice' : 'screening-model'}">模型</label><div class="screening-model-row">
           <div id="screening-model-control">${modelControl()}</div>
           <button class="button quiet small" data-action="screening-models" ${!writable() ? 'disabled' : ''}>${busy === 'models' ? '正在读取' : '获取模型'}</button>
         </div></div>
-        <div class="field"><label for="screening-key">API Key</label><input id="screening-key" type="password" value="${escape(draft.apiKey)}" autocomplete="off" placeholder="本机 Magpie 网关可留空" ${!writable() ? 'disabled' : ''}></div>
+        <div class="field"><label for="screening-key">API Key</label><div class="ui-password-wrap"><input id="screening-key" type="password" value="${escape(draft.apiKey)}" autocomplete="off" placeholder="${data?.options?.hasSavedApiKey ? '已保存本机加密 Key（留空沿用）' : '本机 Magpie 网关可留空'}" ${!writable() ? 'disabled' : ''}>${window.DirectorUIMotion?.passwordEyeButtonHtml?.() || ''}</div></div>
       </section>
     </div>`;
   }
@@ -424,6 +424,19 @@ window.createProjectScreeningUI = function ({ api, projects, activeProject, esca
     if (key === 'cancel') return runAction(key, async () => { await api.projectScreeningCancel(selected); await refresh(); });
     if (!canEdit()) return;
     if (key === 'remove-sheet') { draft.sheet = null; paint(); return; }
+    if (key === 'sync-ai') {
+      const runner = activeProject?.()?.aiRunner;
+      if (!runner?.baseUrl) { error = '当前项目尚未配置 AI 接口。'; paint(); return; }
+      draft.baseUrl = String(runner.baseUrl || '').trim();
+      if (runner.model) draft.model = String(runner.model).trim();
+      if (runner.apiKey) draft.apiKey = String(runner.apiKey).trim();
+      modelNames = [];
+      manualModel = false;
+      notice = `已同步当前项目接口配置（${draft.model || draft.baseUrl}）。`;
+      error = '';
+      paint();
+      return;
+    }
     return runAction(key, async () => {
       if (['file', 'directory', 'sheet'].includes(key)) {
         const choice = await api.projectScreeningChoose(key, activeProject());

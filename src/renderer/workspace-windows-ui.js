@@ -95,12 +95,13 @@ window.createWorkspaceUI = function ({ state, api, render, toast, reviewUI, appl
   }
   async function refreshMetadata() {
     const project = state.project, revision = state.changeRevision;
-    if (!project || state.dirty || state.savingDocuments.size || isComposing() || document.activeElement?.matches('input,textarea,select') || window.directorCloseState?.().running) return;
+    if (!project || state.dirty || state.savingDocuments.size || isComposing() || window.directorCloseState?.().running) return;
     const latest = await api.workspaceSnapshot(project.projectPath);
     if (!latest || state.project !== project || state.changeRevision !== revision || state.dirty || state.savingDocuments.size || isComposing()) return;
     const own = {}; for (const field of ['currentEpisode', 'targetDuration', 'activeFiles', 'source', 'outline', 'script', 'shotlist', 'storyboard']) own[field] = project[field];
     Object.assign(project, latest, own); syncEpisode(); await api.workspaceAccept(project);
-    if (state.project === project && !['review', 'review-notes', 'generate', 'shot-studio'].includes(state.view) && !state.view.startsWith('html-')) render();
+    const typingInControl = Boolean(document.activeElement?.matches?.('input,textarea,select'));
+    if (!typingInControl && state.project === project && !['review', 'review-notes', 'generate', 'shot-studio'].includes(state.view) && !state.view.startsWith('html-')) render();
   }
   async function action(action, button) {
     if (['workspace-focus', 'workspace-move-screen'].includes(action)) closeMenu();
@@ -120,7 +121,8 @@ window.createWorkspaceUI = function ({ state, api, render, toast, reviewUI, appl
     }
   }
   document.addEventListener('pointerdown', event => { if (!event.target.closest('.workspace-window-menu')) closeMenu(); });
-  document.addEventListener('dragstart', event => { const tab = event.target.closest('.workspace-tab, .nav-view-button, .editor-tab'); if (!tab || !state.project) return; dragView = tab.dataset.view; event.dataTransfer.effectAllowed = 'copyMove'; event.dataTransfer.setData('application/x-director-workspace', dragView); });
+  // Only allow drag-to-new-window from top workspace/editor tabs (not accidental drags on sidebar nav buttons).
+  document.addEventListener('dragstart', event => { const tab = event.target.closest('.workspace-tab, .editor-tab'); if (!tab || !state.project) return; dragView = tab.dataset.view; event.dataTransfer.effectAllowed = 'copyMove'; event.dataTransfer.setData('application/x-director-workspace', dragView); });
   document.addEventListener('dragend', event => { const view = dragView; dragView = null; if (view && event.dataTransfer.dropEffect === 'none') void open(view, true).catch(error => toast(error.message)); });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && document.querySelector('.workspace-window-menu')?.open) { event.preventDefault(); closeMenu(true); }

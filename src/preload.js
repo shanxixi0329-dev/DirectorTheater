@@ -1,5 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron');
-const documentContext = require('./episode-read-context');
+
+// Inlined from episode-read-context.js so preload works with Electron sandbox: true.
+function documentContext(project, episodeNumber = project?.currentEpisode) {
+  const episode = project?.episodes?.find(item => Number(item.number) === Number(episodeNumber));
+  return {
+    projectPath: project?.projectPath,
+    currentEpisode: Number(episodeNumber),
+    documentFormats: { ...(project?.documentFormats || {}) },
+    activeFiles: { ...(project?.activeFiles || {}) },
+    episodes: episode ? [{ number: episode.number, part: episode.part,
+      activeFiles: { ...(episode.activeFiles || {}) } }] : []
+  };
+}
 
 const subscribe = (channel, handler) => {
   const listener = (_event, value) => handler(value);
@@ -83,6 +95,17 @@ contextBridge.exposeInMainWorld('directorApi', {
   membershipAdminSelfActivate: (plan) => ipcRenderer.invoke('membership:admin-self-activate', plan),
   membershipAdminIssue: (input) => ipcRenderer.invoke('membership:admin-issue', input),
   membershipAdminSaveFile: (input) => ipcRenderer.invoke('membership:admin-save-file', input),
+  accountStatus: () => ipcRenderer.invoke('account:status'),
+  accountConfigureServer: (url) => ipcRenderer.invoke('account:configure-server', url),
+  accountSendCode: (input) => ipcRenderer.invoke('account:send-code', input),
+  accountRegister: (input) => ipcRenderer.invoke('account:register', input),
+  accountLogin: (input) => ipcRenderer.invoke('account:login', input),
+  accountResetPassword: (input) => ipcRenderer.invoke('account:reset-password', input),
+  accountRefreshLease: () => ipcRenderer.invoke('account:refresh-lease'),
+  accountRedeem: (code) => ipcRenderer.invoke('account:redeem', code),
+  accountDevices: () => ipcRenderer.invoke('account:devices'),
+  accountUnbindDevice: (deviceId) => ipcRenderer.invoke('account:unbind-device', deviceId),
+  accountLogout: () => ipcRenderer.invoke('account:logout'),
   builtinTemplates: () => ipcRenderer.invoke('templates:list'),
   selectBuiltinTemplate: (id) => ipcRenderer.invoke('templates:select', id),
   builtinTemplateContent: (id) => ipcRenderer.invoke('templates:read', id),
@@ -117,7 +140,6 @@ contextBridge.exposeInMainWorld('directorApi', {
     return () => ipcRenderer.removeListener('projects:notice', listener);
   },
   importSource: (project) => ipcRenderer.invoke('source:import', project),
-  openSourceFile: (filePath) => ipcRenderer.invoke('source:open-file', filePath),
   openDocumentFile: (project, kind, filePath) => ipcRenderer.invoke('documents:open', { project: documentContext(project), kind, filePath }),
   saveDocumentFile: (project, kind, content, activePath, expectedVersion) => ipcRenderer.invoke('documents:save', { project: documentContext(project), kind, content, activePath, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
   exportDocumentWord: (project, kind, content, activePath) => ipcRenderer.invoke('documents:export-word', { project: documentContext(project), kind, content, activePath }),
@@ -184,6 +206,8 @@ contextBridge.exposeInMainWorld('directorApi', {
   downloadLatestChatGptAttachment: (project, task) => ipcRenderer.invoke('chatgpt:download-latest', { project, task }),
   executeChatGptTask: (project, task) => ipcRenderer.invoke('chatgpt:execute', { project, task }),
   aiProviders: () => ipcRenderer.invoke('ai:providers'),
+  aiTiers: () => ipcRenderer.invoke('ai:tiers'),
+  aiUsage: (project) => ipcRenderer.invoke('ai:usage', project),
   aiConfig: (project) => ipcRenderer.invoke('ai:config', project),
   aiMagpieReasoningLevels: (baseUrl, apiKey) => ipcRenderer.invoke('ai:magpie-reasoning-levels', { baseUrl, apiKey }),
   aiChecks: () => ipcRenderer.invoke('ai:checks'),
