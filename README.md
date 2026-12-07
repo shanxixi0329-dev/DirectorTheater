@@ -6,11 +6,11 @@
 
 **面向短剧与 AI 漫剧制作人员的 Windows 桌面工作台——从改稿到审片，专注这一集。**
 
-[![官网与在线演示](https://img.shields.io/badge/官网与在线演示-立即访问-d99445?style=for-the-badge)](https://director-theater-share.shanxixi0329.chatgpt.site/#demo)
-[![源码版本](https://img.shields.io/badge/源码-V0.1.18-1f6a5c?style=for-the-badge)](CHANGELOG.md)
+[![官网与在线演示](https://img.shields.io/badge/官网与在线演示-立即访问-d99445?style=for-the-badge)](https://shanxixi0329-dev.github.io/DirectorTheater/workflow.html#demo)
+[![源码版本](https://img.shields.io/badge/源码-V0.1.19-1f6a5c?style=for-the-badge)](CHANGELOG.md)
 [![免费试用](https://img.shields.io/badge/公开版-7%20天编辑试用-2d3748?style=for-the-badge)](docs/activation.md)
 
-[官网与视频演示](https://director-theater-share.shanxixi0329.chatgpt.site/#demo) · [下载 Windows x64 安装包](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest) · [图文上手](docs/quickstart.md) · [会员激活](docs/activation.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [隐私说明](PRIVACY.md)
+[官网与视频演示](https://shanxixi0329-dev.github.io/DirectorTheater/workflow.html#demo) · [下载 Windows x64 安装包](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest) · [图文上手](docs/quickstart.md) · [会员激活](docs/activation.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [隐私说明](PRIVACY.md)
 
 </div>
 
@@ -26,7 +26,7 @@
 - 样片回来后，在工作台里直接播放定位、**一键截图记下时间点和修改意见**，复审时点一下即可跳回原位置，还能把待整改项一键导出为 **Excel 与离线网页**发给制作同事。
 - **所有剧本、分镜与素材均直接读写你自己的项目文件夹**，不绑定云端；普通保存不会覆盖原有 Word 文件。
 
-> **想先看动态演示？** 访问官网演示页：[https://director-theater-share.shanxixi0329.chatgpt.site/#demo](https://director-theater-share.shanxixi0329.chatgpt.site/#demo)
+> **想先看动态演示？** 访问官网演示页：[https://shanxixi0329-dev.github.io/DirectorTheater/workflow.html#demo](https://shanxixi0329-dev.github.io/DirectorTheater/workflow.html#demo)
 
 ---
 
@@ -96,7 +96,7 @@
 
 ## 快速开始
 
-1. **看演示或下安装包**：可先在[官网演示页](https://director-theater-share.shanxixi0329.chatgpt.site/#demo)快速预览，再前往 [Releases 最新版本页](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)下载 `DirectorTheater-Setup-*-win-x64.exe`（建议配合同页 `SHA256SUMS.txt` 校验文件完整性）。
+1. **看演示或下安装包**：可先在[官网演示页](https://shanxixi0329-dev.github.io/DirectorTheater/workflow.html#demo)快速预览，再前往 [Releases 最新版本页](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)下载 `DirectorTheater-Setup-*-win-x64.exe`（建议配合同页 `SHA256SUMS.txt` 校验文件完整性）。
 2. **创建或打开项目**：支持「打开已有项目」「从一个文件开始」「从空白开始」三种入口，选中集数即可开始工作。
 3. **可选进阶配置**：使用 AI 生成前，在应用内配置所需服务并在规则页导入要求文件；制作台绑定视频读取时长时，请将 FFmpeg 的 `ffprobe` 加入系统 `PATH`。
 

@@ -1,27 +1,30 @@
 'use strict';
 
 window.DTPortal = (() => {
-  function resolveApiBase() {
-    const params = new URLSearchParams(location.search);
-    const qApi = params.get('api');
-    if (qApi) {
-      const cleaned = qApi.trim().replace(/\/+$/, '');
-      try { sessionStorage.setItem('dt_api_override', cleaned); } catch {}
-      return cleaned;
-    }
+  function httpsLink(value) {
     try {
-      const saved = sessionStorage.getItem('dt_api_override');
-      if (saved) return saved.trim().replace(/\/+$/, '');
-    } catch {}
-    const cfgUrl = String(window.DT_SITE_CONFIG?.apiBaseUrl || '').trim().replace(/\/+$/, '');
-    if (cfgUrl) return cfgUrl;
-    // When served directly by the Director Theater account server (local 127.0.0.1:8787 or cloud Docker),
-    // same-origin API is automatically available with zero extra config.
-    if (location.protocol === 'http:' || location.protocol === 'https:') {
-      const host = location.hostname.toLowerCase();
-      if (!host.endsWith('.github.io')) return location.origin;
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+    } catch {
+      return '';
     }
-    return '';
+  }
+
+  function accountPortalBase() {
+    const configured = httpsLink(window.DT_SITE_CONFIG?.accountPortalUrl);
+    return configured ? new URL(configured).origin : '';
+  }
+
+  function resolveApiBase() {
+    const portal = accountPortalBase();
+    if (location.hostname.endsWith('.github.io') || location.origin === 'null') return '';
+    if (portal && location.origin !== portal) return '';
+    return location.origin;
+  }
+
+  function accountPageUrl(page) {
+    const base = accountPortalBase() || resolveApiBase();
+    return base ? new URL(page, base + '/').href : '';
   }
 
   function esc(s) {
@@ -84,7 +87,7 @@ window.DTPortal = (() => {
 
   async function apiFetch(apiBase, path, opts = {}) {
     if (!apiBase) {
-      throw new Error('当前静态演示页尚未绑定云端账号服务地址，请完成免费后端部署并填写 website/config.js。');
+      throw new Error('账号服务暂未开放。');
     }
     const { token } = getSession();
     const res = await fetch(apiBase + path, {
@@ -105,16 +108,16 @@ window.DTPortal = (() => {
   function hydrateNavAccountButton(selector = '#nav-auth-btn') {
     const btn = document.querySelector(selector);
     if (!btn) return;
-    const { token, email, displayName } = getSession();
-    if (!token) return;
-    const shortName = (displayName || (email ? email.split('@')[0] : '') || '个人中心').slice(0, 10);
-    btn.textContent = shortName + ' · 个人中心';
-    btn.href = './account.html';
-    btn.classList.add('is-signed-in');
+    const signedIn = Boolean(resolveApiBase() && getSession().token);
+    const url = accountPageUrl(signedIn ? 'account.html' : 'auth.html');
+    if (url) btn.href = url;
+    btn.textContent = signedIn ? '个人中心' : '账号服务';
   }
 
   return {
     resolveApiBase,
+    accountPageUrl,
+    httpsLink,
     esc,
     fmtDate,
     daysLeft,

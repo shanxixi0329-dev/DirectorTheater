@@ -1606,7 +1606,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.18')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.19')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
@@ -1628,6 +1628,7 @@ function renderShell(content, { liveEditor = null } = {}) {
       </main>
       
     </div>${apiTaskDock}${interfaceIsLocked() ? `<section class="work-lock-layer" role="dialog" aria-modal="true" aria-label="任务运行中"><div class="work-lock-card"><div class="eyebrow">WORKING · KEEP AWAKE</div><h2>任务正在运行</h2><p>${escapeHTML(state.workLabel || '软件正在等待 ChatGPT 回复并保存文件。')}</p><p class="hint">电脑会保持唤醒。可以把任务转到后台继续操作，也可以立即停止。</p>${lockActions}</div></section>` : ''}`;
+  reviewUI.releasePlayer();
   if (liveEditor) window.EditorFormatting.renderAroundEditor(appRoot, shellMarkup, liveEditor);
   else appRoot.innerHTML = shellMarkup;
   appRoot.querySelectorAll('[data-bind]').forEach((control) => {

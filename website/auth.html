@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>账号登录与注册 · 导演台剧场官网</title>
   <link rel="icon" href="assets/mark.png" type="image/png">
-  <link rel="stylesheet" href="tokens.css">
-  <link rel="stylesheet" href="site.css">
-  <script src="config.js"></script>
-  <script src="portal-common.js"></script>
-  <script src="site.js"></script>
+  <link rel="stylesheet" href="tokens.css?v=20261207-2">
+  <link rel="stylesheet" href="site.css?v=20261207-2">
+  <script src="config.js?v=20261207-2"></script>
+  <script src="portal-common.js?v=20261207-2"></script>
+  <script src="site.js?v=20261207-2"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -34,23 +34,8 @@
   <main id="main" class="portal-main">
     <div class="shell auth-grid">
       <section class="auth-aside">
-        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>统一账号 · 官网 &amp; 桌面端</p>
-        <h1>一个邮箱账号，<br>打通官网与导演台桌面端</h1>
-        <p>支持真实邮箱 6 位验证码校验、强密码保护与多设备在线解绑。在官网浏览器登录管理设备不会占用你的桌面端设备名额。</p>
-        <div class="aside-list">
-          <div class="aside-item">
-            <strong>真实邮箱验证流程</strong>
-            <small>发送前通过图形验证码防刷，验证码 10 分钟有效、60 秒冷却保护，防止恶意轰炸。</small>
-          </div>
-          <div class="aside-item">
-            <strong>桌面客户端一键回跳授权</strong>
-            <small>采用一次性 PKCE 安全授权码，完成官网登录后自动回传桌面端，绝不暴露明文密码。</small>
-          </div>
-          <div class="aside-item">
-            <strong>本地创作文件绝对私密</strong>
-            <small>剧本、分镜与素材完全留在你的电脑里，账号只同步会员身份与设备授权。</small>
-          </div>
-        </div>
+        <h1>导演台剧场账号</h1>
+        <p>用邮箱管理会员和已绑定的电脑。项目文件保存在你选定的本地或共享文件夹。</p>
       </section>
 
       <section class="portal-card">
@@ -59,8 +44,13 @@
           <span id="desktop-banner-detail">登录或注册完成后将自动返回桌面端并同步你的会员权益。</span>
         </div>
 
-        <div id="no-api-banner" class="portal-msg warn" hidden>
-          <strong>提示：</strong>官网静态页尚未绑定云端账号服务地址。完成免费后端部署后，在 <code>website/config.js</code> 填入 <code>apiBaseUrl</code> 即可启用。
+        <div id="no-api-banner" class="portal-stack">
+          <h2 id="account-service-heading">在线账号暂未开放</h2>
+          <p class="card-sub" id="account-service-detail" role="status">现在可下载 Windows 版，安装后直接试用 7 天。</p>
+          <div class="inline-row">
+            <a class="btn btn-primary" href="./pricing.html#download">前往 Windows 下载 ↓</a>
+            <a class="btn btn-secondary" id="hosted-account-link" hidden>前往账号中心 →</a>
+          </div>
         </div>
 
         <div id="dev-mail-banner" class="portal-msg warn" hidden>
@@ -88,12 +78,13 @@
           </div>
         </div>
 
-        <div id="auth-form-wrap" class="portal-stack">
-          <div class="auth-tabs" id="primary-tabs" role="tablist">
-            <button type="button" class="auth-tab active" data-view="login" role="tab" aria-selected="true">账号登录</button>
-            <button type="button" class="auth-tab" data-view="register" role="tab" aria-selected="false">邮箱注册</button>
+        <div id="auth-form-wrap" class="portal-stack" hidden>
+          <div class="auth-tabs" id="primary-tabs" role="tablist" aria-label="登录或注册">
+            <button type="button" class="auth-tab active" id="auth-tab-login" data-view="login" role="tab" aria-controls="auth-panel" aria-selected="true">账号登录</button>
+            <button type="button" class="auth-tab" id="auth-tab-register" data-view="register" role="tab" aria-controls="auth-panel" aria-selected="false" tabindex="-1">邮箱注册</button>
           </div>
 
+          <div id="auth-panel" class="portal-stack" role="tabpanel" aria-labelledby="auth-tab-login">
           <div id="reset-head" class="sub-switch" hidden>
             <strong class="sub-switch-title">重置账号密码</strong>
             <button type="button" class="link-btn" id="btn-back-login">← 返回登录</button>
@@ -166,6 +157,7 @@
 
             <button type="submit" class="btn btn-primary btn-full" id="btn-submit">登录账号</button>
           </form>
+          </div>
         </div>
       </section>
     </div>
@@ -210,9 +202,19 @@
     let cooldownTimer = null;
     let submitting = false;
 
-    if (!apiBase) $('no-api-banner').hidden = false;
+    if (!apiBase) {
+      const signupUrl = P.accountPageUrl('auth.html' + (view === 'register' ? '?mode=register' : ''));
+      if (signupUrl) {
+        $('account-service-heading').textContent = '前往账号中心';
+        $('account-service-detail').textContent = '请在账号服务页面登录、注册或管理已绑定的电脑。';
+        $('hosted-account-link').href = signupUrl;
+        $('hosted-account-link').hidden = false;
+      }
+      return;
+    }
+
+    $('account-service-detail').textContent = '正在连接账号服务…';
     if (isDesktopFlow) {
-      $('desktop-banner').hidden = false;
       if (desktopDeviceName || desktopDeviceId) {
         $('desktop-banner-detail').textContent = '目标设备：' + (desktopDeviceName || desktopDeviceId) + ' · 完成后将自动返回客户端。';
       }
@@ -298,7 +300,9 @@
         const active = btn.dataset.view === view;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
       });
+      $('auth-panel').setAttribute('aria-labelledby', view === 'reset' ? 'reset-head' : 'auth-tab-' + view);
       $('btn-login-password').className = 'link-btn' + (loginMethod === 'password' ? '' : ' muted');
       $('btn-login-code').className = 'link-btn' + (loginMethod === 'code' ? '' : ' muted');
 
@@ -361,11 +365,21 @@
       else location.href = './account.html';
     }
 
-    document.querySelectorAll('#primary-tabs .auth-tab').forEach(btn => { btn.onclick = () => { view = btn.dataset.view; syncView(); }; });
+    const authTabs = Array.from(document.querySelectorAll('#primary-tabs .auth-tab'));
+    authTabs.forEach((btn, index) => {
+      btn.onclick = () => { view = btn.dataset.view; syncView(); };
+      btn.onkeydown = event => {
+        const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        authTabs[next].click();
+        authTabs[next].focus();
+      };
+    });
     $('btn-login-password').onclick = () => { loginMethod = 'password'; syncView(); };
     $('btn-login-code').onclick = () => { loginMethod = 'code'; syncView(); };
-    $('btn-goto-reset').onclick = () => { view = 'reset'; syncView(); };
-    $('btn-back-login').onclick = () => { view = 'login'; syncView(); };
+    $('btn-goto-reset').onclick = () => { view = 'reset'; syncView(); $('f-email').focus(); };
+    $('btn-back-login').onclick = () => { view = 'login'; syncView(); $('auth-tab-login').focus(); };
     $('btn-refresh-captcha').onclick = () => loadCaptcha();
     $('f-email').addEventListener('input', updateFieldHints);
     $('f-password').addEventListener('input', updateFieldHints);
@@ -481,17 +495,22 @@
     };
 
     (async () => {
-      if (apiBase) {
-        try {
-          const h = await P.apiFetch(apiBase, '/health');
-          requireCaptcha = h.requireCaptcha !== false;
-          cooldownDefault = Number(h.emailCooldownSeconds) || 60;
-          if (!h.mailConfigured) $('dev-mail-banner').hidden = false;
-        } catch {}
+      try {
+        const h = await P.apiFetch(apiBase, '/health', { signal: AbortSignal.timeout(8000) });
+        if (!h.ok || h.service !== 'director-theater-account-server') throw new Error('账号服务不可用');
+        requireCaptcha = h.requireCaptcha !== false;
+        cooldownDefault = Number(h.emailCooldownSeconds) || 60;
+        if (!h.mailConfigured) $('dev-mail-banner').hidden = false;
+      } catch {
+        $('account-service-heading').textContent = '暂时连不上账号服务';
+        $('account-service-detail').textContent = '可稍后重试。Windows 版仍可下载和试用。';
+        return;
       }
+      $('no-api-banner').hidden = true;
+      $('desktop-banner').hidden = !isDesktopFlow;
       syncView();
       const { token } = P.getSession();
-      if (token && apiBase) {
+      if (token) {
         try {
           const me = await P.apiFetch(apiBase, '/v1/me', { auth: true });
           P.saveSession({ email: me.email, displayName: me.displayName });
@@ -502,8 +521,10 @@
           } else {
             location.href = './account.html';
           }
+          return;
         } catch { P.clearSession(); }
       }
+      $('auth-form-wrap').hidden = false;
     })();
   })();
   </script>

@@ -49,11 +49,14 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     if (form && video?.dataset.videoId === s.selected) s.draft = { ...s.draft, text: form.value, prompt: document.querySelector('#review-note-prompt')?.value || s.draft.prompt || '',
       seconds: document.querySelector('#review-note-time').value, category: document.querySelector('#review-note-category').value, shotId:document.querySelector('#review-note-shot')?.value||'' };
     if (form && video?.dataset.videoId === s.selected) s.drafts[s.selected] = { ...s.draft };
-    if (video) {
-      // Always release the previous <video> element's media handle before innerHTML replacement
-      // to prevent Windows file locking and decoder memory growth on re-renders.
-      try { video.pause(); video.removeAttribute('src'); video.load(); } catch {}
-    }
+  }
+  function releasePlayer() {
+    const video = document.querySelector('#review-video');
+    if (!video) return;
+    // Release the file handle and decoder while the outgoing player is still attached.
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
   }
   async function load(force = false) {
     const s = current(), p = project();
@@ -165,11 +168,13 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
             <button class="button quiet small" data-pane="write" aria-pressed="${s.notePane === 'write'}">${d.id ? '编辑意见' : '记录意见'}</button>
             <button class="button quiet small" data-pane="history" aria-pressed="${s.notePane === 'history'}">当前意见 <span class="review-note-count">${currentNotes.length}</span></button>
           </div><div class="review-note-form" ${s.notePane === 'write' ? '' : 'hidden'}>
-            <div class="review-controls"><label>时间（秒） <input id="review-note-time" type="number" min="0" step="0.01" value="${e(d.seconds ?? 0)}" ${disabled} /></label><button class="button quiet small" data-action="review-current-time" ${disabled}>取当前时间</button>
-              <label>类型 <select id="review-note-category" ${disabled}>${['画面', '剧情', '台词', '声音', '字幕', '提示词', '其他'].map(c => `<option ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-              <label>对应镜头 <select id="review-note-shot" ${disabled}><option value="${e(d.shotId || '')}">${e(d.shotLabel || '不绑定镜头')}</option></select></label>
-            </div>${d.screenshot ? `<img class="review-draft-image" src="${e(d.screenshot)}" alt="当前意见截图" />` : ''}
-            <div class="field"><label for="review-note-text">问题描述</label><textarea id="review-note-text" rows="3" placeholder="哪里有问题，希望如何调整？" ${disabled}>${e(d.text)}</textarea></div>
+            <div class="review-note-fields">
+              <div class="review-controls"><label>时间（秒） <input id="review-note-time" type="number" min="0" step="0.01" value="${e(d.seconds ?? 0)}" ${disabled} /></label><button class="button quiet small" data-action="review-current-time" ${disabled}>取当前时间</button>
+                <label>类型 <select id="review-note-category" ${disabled}>${['画面', '剧情', '台词', '声音', '字幕', '提示词', '其他'].map(c => `<option ${d.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+                <label>对应镜头 <select id="review-note-shot" ${disabled}><option value="${e(d.shotId || '')}">${e(d.shotLabel || '不绑定镜头')}</option></select></label>
+              </div>${d.screenshot ? `<img class="review-draft-image" src="${e(d.screenshot)}" alt="当前意见截图" />` : ''}
+              <div class="field"><label for="review-note-text">问题描述</label><textarea id="review-note-text" rows="3" placeholder="哪里有问题，希望如何调整？" ${disabled}>${e(d.text)}</textarea></div>
+            </div>
             <div class="form-actions"><button class="button" data-action="review-save" ${s.busy || !canEdit() ? 'disabled' : ''}>${s.busy ? '保存中…' : '保存意见'}</button><button class="button quiet" data-action="review-clear" ${disabled}>新建一条</button></div>
           </div><div class="review-video-notes" ${s.notePane === 'history' ? '' : 'hidden'}>${notesHTML(currentNotes)}</div></aside>` : ''}
       </div>
@@ -519,7 +524,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     if (!video) return;
     remember(); s.selected = video.id; s.draft = s.drafts[s.selected] || {}; skipRemember = true;
   }
-  return { summary:()=>{const s=current(),p=project();if(!s?.db||!p)return {loaded:false,open:0};const videos=s.db.videos.filter(v=>!v.missing&&v.episode!=null&&Number(v.episode)===Number(p.currentEpisode));return {loaded:true,open:s.db.notes.filter(n=>!n.resolved&&videos.some(v=>v.id===n.videoId)).length,needsRevision:videos.filter(v=>v.status==='issues'&&!v.openCount).length};},renderReview, renderNotes, beforeRender: remember, afterRender, restoreNavigation, action, badge, load, hasDrafts, saveDrafts, selectEpisode, refreshRemote };
+  return { summary:()=>{const s=current(),p=project();if(!s?.db||!p)return {loaded:false,open:0};const videos=s.db.videos.filter(v=>!v.missing&&v.episode!=null&&Number(v.episode)===Number(p.currentEpisode));return {loaded:true,open:s.db.notes.filter(n=>!n.resolved&&videos.some(v=>v.id===n.videoId)).length,needsRevision:videos.filter(v=>v.status==='issues'&&!v.openCount).length};},renderReview, renderNotes, beforeRender: remember, releasePlayer, afterRender, restoreNavigation, action, badge, load, hasDrafts, saveDrafts, selectEpisode, refreshRemote };
 };
 
 

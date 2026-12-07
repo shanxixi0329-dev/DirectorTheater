@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { deflateSync, crc32 } = require('node:zlib');
 const { Document, Packer, Paragraph, TextRun } = require('docx');
 const mammoth = require('mammoth');
@@ -20,6 +21,38 @@ const { prepareImage, inspectPng } = require('../src/asset-image-utils');
 const { createOpenAiProvider, parseProviderResponse } = require('../src/image-providers');
 const workflowFiles = require('../src/workflow-files');
 const shotlistDuration = require('../src/renderer/shotlist-duration');
+
+test('审片截图先读取当前视频帧，仅在更换播放器时释放视频源', async () => {
+  const code = await fs.readFile(path.join(__dirname, '../src/renderer/review-ui.js'), 'utf8');
+  const gotFrame = [];
+  const canvas = { getContext: () => ({ drawImage: video => gotFrame.push(video.currentTime) }), toDataURL: () => 'data:image/png;base64,test' };
+  const video = {
+    dataset: { videoId: 'review-a' }, readyState: 4, currentTime: 3,
+    paused: true, videoWidth: 1920, videoHeight: 1080, hasSource: true,
+    pause() { this.paused = true; },
+    removeAttribute() { this.hasSource = false; },
+    load() { this.readyState = 0; this.currentTime = 0; }
+  };
+  let mounted = false;
+  const document = {
+    addEventListener() {}, getElementById: () => null, querySelectorAll: () => [],
+    querySelector: selector => mounted && selector === '#review-video' ? video : null,
+    createElement: () => canvas
+  };
+  const sandbox = { window: {}, document };
+  vm.runInNewContext(code, sandbox);
+  const project = { projectPath: 'review-fixture', currentEpisode: 1 };
+  const review = sandbox.window.createReviewUI({ project: () => project, view: () => 'review',
+    api: { reviewLoad: async () => ({ videos: [], notes: [] }) }, render() {}, toast: assert.fail });
+  review.afterRender();
+  await review.load();
+  mounted = true;
+  await review.action('capture');
+  assert.deepEqual(gotFrame, [3]);
+  assert.equal(video.hasSource, true);
+  review.releasePlayer();
+  assert.equal(video.hasSource, false);
+});
 
 function makePng(r, g, b, width = 2, height = 2) {
   const signature = Buffer.from('89504e470d0a1a0a', 'hex');

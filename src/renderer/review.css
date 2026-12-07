@@ -34,7 +34,7 @@
 .review-view .review-playlist { position: static; grid-area: list; overflow: hidden; }
 .review-view .review-playlist .card-title { margin: 0; flex-wrap: wrap; gap: 4px; }
 .review-view .review-playlist input { flex: none; margin: 0; padding: 5px 7px; font-size: 12px; }
-.review-view .review-video-items, .review-view .review-video-notes, .review-view .review-note-form {
+.review-view .review-video-items, .review-view .review-video-notes, .review-view .review-note-fields {
   min-height: 0; max-height: none; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
 .review-view .review-video-items { flex: 1; }
@@ -90,12 +90,14 @@
 .review-view .review-more .hint { margin: 0; }
 .review-view .review-secondary-dock { grid-area: notes; }
 .review-view .review-pane-switch { flex: none; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.review-view .review-note-form:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.review-view .review-note-fields { flex: 1; }
 .review-view .review-note-form .review-controls { gap: 4px; }
 .review-view .review-note-form input[type=number] { width: 57px; }
 .review-view .review-note-form label:has(#review-note-shot) { max-width: 100%; }
 .review-view .review-note-form .field { margin: 6px 0; }
 .review-view .review-note-form textarea { width: 100%; resize: none; min-height: 48px; height: clamp(48px, 8vh, 90px); padding: 6px; }
-.review-view .review-note-form .form-actions { margin: 0; justify-content: flex-start; gap: 5px; }
+.review-view .review-note-form .form-actions { flex: none; margin: 0; justify-content: flex-start; gap: 5px; }
 .review-view .review-draft-image { max-height: 52px; margin: 4px 0 0; }
 .review-view .review-note { margin: 0 0 5px; padding: 7px; }
 .review-view .review-video-notes .form-actions { flex-wrap: wrap; gap: 3px; }

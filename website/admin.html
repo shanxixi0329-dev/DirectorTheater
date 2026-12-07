@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>运营管理后台 · 导演台剧场</title>
   <link rel="icon" href="assets/mark.png" type="image/png">
-  <link rel="stylesheet" href="tokens.css">
-  <link rel="stylesheet" href="site.css">
-  <script src="config.js"></script>
-  <script src="portal-common.js"></script>
-  <script src="site.js"></script>
+  <link rel="stylesheet" href="tokens.css?v=20261207-2">
+  <link rel="stylesheet" href="site.css?v=20261207-2">
+  <script src="config.js?v=20261207-2"></script>
+  <script src="portal-common.js?v=20261207-2"></script>
+  <script src="site.js?v=20261207-2"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -38,14 +38,14 @@
         <div>
           <div class="acct-eyebrow">DIRECTOR THEATER · 商业化运营后台</div>
           <div class="acct-email">账号、兑换码与官网配置中心</div>
-          <div class="acct-meta" id="health-line">正在检测服务端状态…</div>
+          <div class="acct-meta" id="health-line">请通过账号服务访问运营后台。</div>
         </div>
-        <span class="hero-badge" id="health-badge">检测中</span>
+        <span class="hero-badge" id="health-badge">运营入口</span>
       </section>
 
       <div id="status-msg" class="portal-msg" role="status" hidden></div>
 
-      <section class="portal-card" id="unlock-card">
+      <section class="portal-card" id="unlock-card" hidden>
         <div class="card-head">
           <div>
             <strong>管理员安全解锁</strong>
@@ -55,7 +55,7 @@
         <div class="admin-unlock-grid">
           <div class="p-field">
             <label for="admin-api-base"><span>账号服务地址</span><span class="field-hint">同源托管时自动识别</span></label>
-            <input id="admin-api-base" type="text" placeholder="例如 http://127.0.0.1:8787 或 https://xxx.onrender.com" autocomplete="off" spellcheck="false" />
+            <input id="admin-api-base" type="text" readonly />
           </div>
           <div class="p-field">
             <label for="admin-key"><span>管理员密钥（ADMIN_API_KEY）</span><span class="field-hint">位于 server/.env 或云端环境变量</span></label>
@@ -249,7 +249,8 @@ ALLOW_DEV_CODE_ECHO=0</pre>
   (() => {
     const P = window.DTPortal;
     const $ = id => document.getElementById(id);
-    let apiBase = P.resolveApiBase();
+    const apiBase = P.resolveApiBase();
+    if (!apiBase) return;
     let adminKey = sessionStorage.getItem('dt_admin_session_key') || '';
     let activeTab = 'codes';
     let cachedCodes = [];
@@ -267,9 +268,7 @@ ALLOW_DEV_CODE_ECHO=0</pre>
     }
 
     async function adminApi(path, opts = {}) {
-      const base = $('admin-api-base').value.trim().replace(/\/+$/, '') || apiBase;
-      if (!base) throw new Error('请先填写账号服务地址（如 http://127.0.0.1:8787 或你的云端 HTTPS 地址）。');
-      const res = await fetch(base + path, {
+      const res = await fetch(apiBase + path, {
         ...opts,
         headers: {
           ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
@@ -283,23 +282,20 @@ ALLOW_DEV_CODE_ECHO=0</pre>
     }
 
     async function loadHealth() {
-      const base = $('admin-api-base').value.trim().replace(/\/+$/, '') || apiBase;
-      if (!base) {
-        $('health-line').textContent = '未配置服务地址：请填写本机或云端账号服务地址后解锁。';
-        $('health-badge').textContent = '待连接';
-        return;
-      }
       try {
-        const res = await fetch(base + '/health');
+        const res = await fetch(apiBase + '/health', { signal: AbortSignal.timeout(8000) });
         const h = await res.json();
+        if (!res.ok || !h.ok || h.service !== 'director-theater-account-server') throw new Error('账号服务不可用');
         const mailText = h.mailConfigured ? ('真实发信 ' + h.mailProvider + (h.mailFrom ? ' · ' + h.mailFrom : '')) : '控制台测试发信';
         $('health-line').textContent = '服务在线 · 数据库 ' + (h.dbBackend || 'sqlite') + ' · 签发指纹 ' + h.keyFingerprint + ' · 离线宽限 ' + h.leaseGraceDays + ' 天 · ' + mailText;
         $('health-badge').textContent = h.mailConfigured ? '正式发信在线' : '测试模式在线';
         $('mail-status-summary').textContent = '当前发信通道：' + mailText + ' · 图形防刷校验：' + (h.requireCaptcha ? '已开启' : '已关闭') + ' · 冷却间隔：' + (h.emailCooldownSeconds || 60) + ' 秒';
         $('st-infra').textContent = (h.dbBackend || 'sqlite') + ' / ' + (h.mailProvider || 'console');
+        return true;
       } catch (e) {
         $('health-line').textContent = '连接失败：' + e.message;
         $('health-badge').textContent = '离线';
+        return false;
       }
     }
 
@@ -376,12 +372,11 @@ ALLOW_DEV_CODE_ECHO=0</pre>
     }
 
     async function unlock() {
-      apiBase = $('admin-api-base').value.trim().replace(/\/+$/, '') || apiBase;
       adminKey = $('admin-key').value.trim();
       if (!adminKey) return notify('请先输入 ADMIN_API_KEY。', 'err');
       $('btn-unlock').disabled = true;
       try {
-        await loadHealth();
+        if (!await loadHealth()) throw new Error('账号服务暂不可用。');
         await refreshAll();
         sessionStorage.setItem('dt_admin_session_key', adminKey);
         $('unlock-card').hidden = true;
@@ -540,8 +535,11 @@ ALLOW_DEV_CODE_ECHO=0</pre>
       finally { $('btn-test-mail').disabled = false; }
     };
 
-    loadHealth();
-    if (adminKey && apiBase) unlock();
+    void loadHealth().then(available => {
+      if (!available) return;
+      $('unlock-card').hidden = false;
+      if (adminKey) void unlock();
+    });
   })();
   </script>
 </body>
