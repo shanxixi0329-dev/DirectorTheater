@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>个人中心 · 导演台剧场官网</title>
+  <link rel="icon" href="assets/mark.png" type="image/png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="config.js"></script>
+  <script src="portal-common.js"></script>
+  <script src="site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="34" height="34" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="primary-nav" aria-label="官网主导航">
+        <a href="./index.html">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html">会员与下载</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题"></button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-logout">退出登录</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="portal-main">
+    <div class="shell acct-grid" id="acct-root" hidden>
+      <div id="acct-msg" class="portal-msg" role="status" hidden></div>
+
+      <section class="acct-hero">
+        <div class="acct-user-row">
+          <span class="acct-avatar" id="u-avatar">D</span>
+          <div>
+            <div class="acct-eyebrow">当前登录账号</div>
+            <div class="acct-email" id="u-email">读取中…</div>
+            <div class="acct-meta" id="u-plan-meta">正在同步会员状态…</div>
+          </div>
+        </div>
+        <span class="hero-badge" id="u-plan-badge">—</span>
+      </section>
+
+      <section class="acct-stats" aria-label="账号权益概览">
+        <article class="stat-tile">
+          <span>当前会员档位</span>
+          <strong id="stat-plan">—</strong>
+        </article>
+        <article class="stat-tile">
+          <span>有效期状态</span>
+          <strong id="stat-expiry">—</strong>
+        </article>
+        <article class="stat-tile">
+          <span>已绑定桌面设备</span>
+          <strong id="stat-devices">0 / 2</strong>
+          <div class="quota-bar"><div class="quota-fill" id="stat-quota-fill"></div></div>
+        </article>
+      </section>
+
+      <div class="acct-two">
+        <section class="portal-card">
+          <strong>兑换码开通 / 续费会员</strong>
+          <div class="p-field">
+            <label for="redeem-input">输入兑换码（即时生效，桌面端刷新租约即可同步）</label>
+            <div class="inline-row">
+              <input id="redeem-input" type="text" placeholder="例如 DT-PRO-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" />
+              <button type="button" class="btn btn-primary" id="btn-redeem">立即兑换</button>
+            </div>
+          </div>
+          <div class="purchase-box">
+            <div class="purchase-head">
+              <strong>还没有兑换码？</strong>
+              <div class="inline-row">
+                <a class="btn btn-primary btn-sm" id="btn-buy-code" href="./pricing.html">获取兑换码 / 购买会员</a>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-wechat" hidden>复制客服微信</button>
+              </div>
+            </div>
+            <div id="purchase-guide-note" class="purchase-note">Plus ¥7/月（2台设备）· Pro ¥50/年（3台设备）· 永久会员 ¥99（5台设备）。获取兑换码后直接输入即可秒开通。</div>
+          </div>
+        </section>
+
+        <section class="portal-card">
+          <strong>账号称呼</strong>
+          <div class="p-field">
+            <label for="name-input">显示名称（同步展示于官网与桌面端）</label>
+            <div class="inline-row">
+              <input id="name-input" type="text" maxlength="40" placeholder="导演名字或工作室名" />
+              <button type="button" class="btn btn-secondary" id="btn-save-name">保存</button>
+            </div>
+          </div>
+          <div class="purchase-box">
+            <strong>桌面客户端联机提示</strong>
+            <div class="purchase-note">安装 Windows 桌面端后，在「账号与登录」中点击「在官网浏览器中登录并一键回跳」，即可免输密码完成设备绑定与 14 天离线租约签发。</div>
+          </div>
+        </section>
+      </div>
+
+      <section class="portal-card">
+        <div class="card-head">
+          <div>
+            <strong id="dev-title">已绑定桌面设备</strong>
+            <div class="card-sub">仅桌面客户端占用设备名额，官网浏览器登录不计入上限。</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-dev">刷新列表</button>
+        </div>
+        <div id="dev-list" class="dev-list"></div>
+      </section>
+
+      <details class="security-drawer">
+        <summary>账号安全：修改登录密码</summary>
+        <div class="security-body">
+          <div class="acct-two">
+            <div class="p-field">
+              <label for="cur-pwd">当前密码</label>
+              <div class="pwd-wrap">
+                <input id="cur-pwd" type="password" autocomplete="current-password" />
+                <button type="button" class="pwd-eye" data-eye="cur-pwd">显示</button>
+              </div>
+            </div>
+            <div class="p-field">
+              <label for="new-pwd">新密码（至少 8 位，含字母与数字）</label>
+              <div class="pwd-wrap">
+                <input id="new-pwd" type="password" autocomplete="new-password" />
+                <button type="button" class="pwd-eye" data-eye="new-pwd">显示</button>
+              </div>
+              <div id="new-pwd-strength" class="strength">
+                <div class="strength-bars"><span></span><span></span><span></span></div>
+                <small id="new-pwd-text">修改后其他设备将自动退出登录</small>
+              </div>
+            </div>
+          </div>
+          <div><button type="button" class="btn btn-secondary btn-sm" id="btn-change-pwd">确认修改密码</button></div>
+        </div>
+      </details>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="28" height="28" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="footer-nav" aria-label="页脚链接">
+        <a href="./index.html">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html">会员与下载</a>
+        <a href="./terms.html">用户协议</a>
+        <a href="./privacy.html">隐私政策</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+  (() => {
+    const P = window.DTPortal;
+    const apiBase = P.resolveApiBase();
+    const $ = id => document.getElementById(id);
+
+    if (apiBase && !P.getSession().token) {
+      location.replace('./auth.html?mode=login');
+      return;
+    }
+    $('acct-root').hidden = false;
+
+    function notify(text, kind = '') {
+      const el = $('acct-msg');
+      el.hidden = !text;
+      el.className = 'portal-msg' + (kind ? ' ' + kind : '');
+      el.textContent = text;
+    }
+
+    async function api(path, opts = {}) {
+      try {
+        return await P.apiFetch(apiBase, path, { ...opts, auth: true });
+      } catch (err) {
+        if (err.status === 401) {
+          P.clearSession();
+          location.replace('./auth.html?mode=login');
+        }
+        throw err;
+      }
+    }
+
+    async function loadPurchaseGuide() {
+      if (!apiBase) return;
+      try {
+        const res = await fetch(apiBase + '/v1/public/purchase-guide');
+        if (!res.ok) return;
+        const g = await res.json();
+        if (g.contactNote) $('purchase-guide-note').textContent = g.contactNote;
+        const buyBtn = $('btn-buy-code');
+        buyBtn.textContent = g.purchaseLabel || '获取兑换码 / 购买会员';
+        if (g.purchaseUrl) { buyBtn.href = g.purchaseUrl; buyBtn.target = '_blank'; buyBtn.rel = 'noopener noreferrer'; }
+        const wxBtn = $('btn-copy-wechat');
+        if (g.contactWechat) {
+          wxBtn.hidden = false;
+          wxBtn.textContent = '复制客服：' + g.contactWechat;
+          wxBtn.onclick = async () => { await navigator.clipboard.writeText(g.contactWechat); notify('已复制客服联系方式：' + g.contactWechat, 'ok'); };
+        }
+      } catch {}
+    }
+
+    async function loadAll() {
+      if (!apiBase) { notify('尚未配置云端账号服务地址：部署免费后端后在 website/config.js 填入 apiBaseUrl 即可启用个人中心。', 'warn'); return; }
+      const [me, devRes] = await Promise.all([api('/v1/me'), api('/v1/devices')]);
+      P.saveSession({ email: me.email, displayName: me.displayName });
+      $('u-avatar').textContent = (me.displayName || me.email || 'D').trim().slice(0, 1).toUpperCase();
+      $('u-email').textContent = me.email;
+      $('u-plan-badge').textContent = me.planLabel;
+      $('stat-plan').textContent = me.planLabel;
+
+      const remain = P.daysLeft(me.planExpiresAt);
+      if (me.plan === 'lifetime') {
+        $('stat-expiry').textContent = '永久有效';
+        $('u-plan-meta').textContent = '永久会员权益已生效 · 随时多机换绑';
+      } else if (me.plan === 'free') {
+        $('stat-expiry').textContent = '免费档位';
+        $('u-plan-meta').textContent = '当前为免费档位，输入兑换码即可立即升级';
+      } else {
+        $('stat-expiry').textContent = remain !== null ? ('剩余 ' + remain + ' 天') : P.fmtDate(me.planExpiresAt);
+        $('u-plan-meta').textContent = '到期时间：' + P.fmtDate(me.planExpiresAt);
+      }
+
+      const used = devRes.devices.length;
+      const maxDev = Math.max(1, Number(devRes.maxDevices || me.maxDevices || 2));
+      $('stat-devices').textContent = used + ' / ' + maxDev;
+      $('stat-quota-fill').style.transform = 'scaleX(' + Math.min(1, used / maxDev).toFixed(3) + ')';
+
+      $('name-input').value = me.displayName || '';
+      $('dev-title').textContent = '已绑定桌面设备（' + used + ' / ' + maxDev + '）';
+      $('dev-list').innerHTML = used
+        ? devRes.devices.map(d => '<div class="dev-row"><div><strong>' + P.esc(d.deviceName || d.deviceId) + '</strong><small><code>' + P.esc(d.deviceId) + '</code> · 最近活跃 ' + P.fmtDate(d.lastSeenAt) + '</small></div><button type="button" class="btn btn-secondary btn-sm" data-unbind="' + P.esc(d.deviceId) + '" data-dev-name="' + P.esc(d.deviceName || d.deviceId) + '">解绑设备</button></div>').join('')
+        : '<div class="empty-hint">当前还没有绑定任何桌面电脑。在导演台剧场桌面端登录此账号后会自动显示。</div>';
+    }
+
+    $('redeem-input').addEventListener('input', e => {
+      e.target.value = e.target.value.toUpperCase().replace(/\s+/g, '');
+    });
+
+    $('btn-redeem').onclick = async () => {
+      const code = $('redeem-input').value.trim();
+      if (!code) return notify('请先输入兑换码。', 'err');
+      $('btn-redeem').disabled = true;
+      $('btn-redeem').textContent = '核销中…';
+      try {
+        const res = await api('/v1/redeem', { method: 'POST', body: JSON.stringify({ code }) });
+        $('redeem-input').value = '';
+        notify(res.message || '兑换成功！', 'ok');
+        await loadAll();
+      } catch (e) { notify(e.message, 'err'); }
+      finally { $('btn-redeem').disabled = false; $('btn-redeem').textContent = '立即兑换'; }
+    };
+
+    $('btn-save-name').onclick = async () => {
+      const displayName = $('name-input').value.trim();
+      if (!displayName) return notify('称呼不能为空。', 'err');
+      $('btn-save-name').disabled = true;
+      try {
+        await api('/v1/me', { method: 'PATCH', body: JSON.stringify({ displayName }) });
+        notify('显示名称已保存。', 'ok');
+        await loadAll();
+      } catch (e) { notify(e.message, 'err'); }
+      finally { $('btn-save-name').disabled = false; }
+    };
+
+    $('btn-refresh-dev').onclick = () => loadAll().then(() => notify('设备列表已刷新。', 'ok')).catch(e => notify(e.message, 'err'));
+
+    $('dev-list').onclick = async (ev) => {
+      const btn = ev.target.closest('button[data-unbind]');
+      if (!btn) return;
+      const devId = btn.dataset.unbind;
+      const devName = btn.dataset.devName || devId;
+      if (!confirm('确认解绑设备「' + devName + '」？解绑后该电脑需重新登录。')) return;
+      btn.disabled = true;
+      try {
+        await api('/v1/devices/' + encodeURIComponent(devId), { method: 'DELETE' });
+        notify('设备已解绑：' + devName, 'ok');
+        await loadAll();
+      } catch (e) { btn.disabled = false; notify(e.message, 'err'); }
+    };
+
+    document.querySelectorAll('.pwd-eye').forEach(btn => {
+      btn.onclick = () => {
+        const inp = $(btn.dataset.eye);
+        const next = inp.type === 'password' ? 'text' : 'password';
+        inp.type = next;
+        btn.textContent = next === 'text' ? '隐藏' : '显示';
+      };
+    });
+
+    $('new-pwd').addEventListener('input', e => {
+      const st = P.evalPassword(e.target.value);
+      $('new-pwd-strength').className = 'strength' + (st.level !== 'none' ? ' ' + st.level : '');
+      $('new-pwd-text').textContent = st.text;
+    });
+
+    $('btn-change-pwd').onclick = async () => {
+      const cur = $('cur-pwd').value;
+      const nxt = $('new-pwd').value;
+      if (!cur) return notify('请输入当前密码。', 'err');
+      if (!P.evalPassword(nxt).ok) return notify('新密码至少 8 位，且需同时包含字母和数字。', 'err');
+      $('btn-change-pwd').disabled = true;
+      try {
+        const res = await api('/v1/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: cur, newPassword: nxt, revokeOtherSessions: true }) });
+        $('cur-pwd').value = ''; $('new-pwd').value = '';
+        notify(res.message || '密码已修改。', 'ok');
+      } catch (e) { notify(e.message, 'err'); }
+      finally { $('btn-change-pwd').disabled = false; }
+    };
+
+    $('btn-logout').onclick = async () => {
+      await api('/v1/auth/logout', { method: 'POST' }).catch(() => {});
+      P.clearSession();
+      location.replace('./auth.html?mode=login');
+    };
+
+    loadPurchaseGuide();
+    loadAll().catch(e => notify(e.message, 'err'));
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>运营管理后台 · 导演台剧场</title>
+  <link rel="icon" href="assets/mark.png" type="image/png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="config.js"></script>
+  <script src="portal-common.js"></script>
+  <script src="site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="34" height="34" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>ADMIN CONSOLE</small></span>
+      </a>
+      <nav class="primary-nav" aria-label="官网主导航">
+        <a href="./index.html">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html">会员与下载</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题"></button>
+        <a class="btn btn-secondary btn-sm" href="./account.html">个人中心</a>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-lock" hidden>锁定退出</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="portal-main">
+    <div class="shell admin-wrap">
+      <section class="acct-hero">
+        <div>
+          <div class="acct-eyebrow">DIRECTOR THEATER · 商业化运营后台</div>
+          <div class="acct-email">账号、兑换码与官网配置中心</div>
+          <div class="acct-meta" id="health-line">正在检测服务端状态…</div>
+        </div>
+        <span class="hero-badge" id="health-badge">检测中</span>
+      </section>
+
+      <div id="status-msg" class="portal-msg" role="status" hidden></div>
+
+      <section class="portal-card" id="unlock-card">
+        <div class="card-head">
+          <div>
+            <strong>管理员安全解锁</strong>
+            <div class="card-sub">密钥仅保存在当前标签页会话中，关闭浏览器自动清空，绝不写入公开源码。</div>
+          </div>
+        </div>
+        <div class="admin-unlock-grid">
+          <div class="p-field">
+            <label for="admin-api-base"><span>账号服务地址</span><span class="field-hint">同源托管时自动识别</span></label>
+            <input id="admin-api-base" type="text" placeholder="例如 http://127.0.0.1:8787 或 https://xxx.onrender.com" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="p-field">
+            <label for="admin-key"><span>管理员密钥（ADMIN_API_KEY）</span><span class="field-hint">位于 server/.env 或云端环境变量</span></label>
+            <div class="pwd-wrap">
+              <input id="admin-key" type="password" placeholder="粘贴 ADMIN_API_KEY 解锁运营台" autocomplete="off" />
+              <button type="button" class="pwd-eye" data-eye="admin-key">显示</button>
+            </div>
+          </div>
+        </div>
+        <div class="inline-row">
+          <button type="button" class="btn btn-primary" id="btn-unlock">连接并解锁运营台</button>
+        </div>
+      </section>
+
+      <div id="workspace" class="admin-workspace" hidden>
+        <section class="admin-stats" aria-label="运营数据概览">
+          <article class="stat-tile"><span>注册账号总数</span><strong id="st-users">0</strong></article>
+          <article class="stat-tile"><span>有效付费会员</span><strong id="st-paid">0</strong></article>
+          <article class="stat-tile"><span>可用未核销兑换码</span><strong id="st-codes">0</strong></article>
+          <article class="stat-tile"><span>数据与发信通道</span><strong id="st-infra">—</strong></article>
+        </section>
+
+        <div class="card-head">
+          <div class="admin-tabs" role="tablist" aria-label="运营后台分区">
+            <button type="button" class="auth-tab active" data-tab="codes" role="tab" aria-selected="true">兑换码发码与台账</button>
+            <button type="button" class="auth-tab" data-tab="users" role="tab" aria-selected="false">用户与会员管理</button>
+            <button type="button" class="auth-tab" data-tab="site" role="tab" aria-selected="false">官网与发卡配置</button>
+            <button type="button" class="auth-tab" data-tab="mail" role="tab" aria-selected="false">真实邮箱发信</button>
+            <button type="button" class="auth-tab" data-tab="audit" role="tab" aria-selected="false">安全审计日志</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh">刷新全部数据</button>
+        </div>
+
+        <section id="panel-codes" class="portal-card">
+          <strong>批量生成兑换码</strong>
+          <div class="admin-form-row">
+            <div class="p-field">
+              <label for="issue-plan">会员套餐</label>
+              <select id="issue-plan" class="p-select">
+                <option value="pro">Pro 会员（年卡）</option>
+                <option value="plus">Plus 会员（月卡）</option>
+                <option value="lifetime">永久会员（买断）</option>
+              </select>
+            </div>
+            <div class="p-field">
+              <label for="issue-count">生成数量</label>
+              <input id="issue-count" type="text" inputmode="numeric" value="5" />
+            </div>
+            <div class="p-field">
+              <label for="issue-days">有效天数（永久填 0）</label>
+              <input id="issue-days" type="text" inputmode="numeric" value="365" />
+            </div>
+            <div class="p-field">
+              <label for="issue-note">批次备注（如：小红书内测 / 爱发电首批）</label>
+              <input id="issue-note" type="text" placeholder="方便台账对账的批次说明" />
+            </div>
+            <button type="button" class="btn btn-primary" id="btn-issue">立即生成</button>
+          </div>
+
+          <div id="issued-box" class="grant-box" hidden>
+            <div class="card-head">
+              <strong id="issued-summary"></strong>
+              <div class="inline-row">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-copy-codes">一键复制全部</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-export-codes">导出 .txt 发卡清单</button>
+              </div>
+            </div>
+            <textarea id="issued-output" class="p-textarea mono" rows="5" readonly></textarea>
+          </div>
+
+          <div class="card-head">
+            <strong>兑换码台账（最近 200 条）</strong>
+            <select id="filter-codes" class="p-select p-select-sm" aria-label="筛选兑换码状态">
+              <option value="all">全部状态</option>
+              <option value="unused">仅看未使用</option>
+              <option value="used">仅看已核销</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>兑换码前缀</th><th>套餐</th><th>时长</th><th>状态</th><th>批次备注</th><th>创建时间</th></tr></thead>
+              <tbody id="codes-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="panel-users" class="portal-card" hidden>
+          <div class="card-head">
+            <strong>注册账号与会员管理</strong>
+            <input id="search-users" class="admin-search" type="text" placeholder="搜索邮箱或称呼…" />
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>邮箱 / 称呼</th><th>套餐</th><th>到期时间</th><th>设备上限</th><th>状态</th><th>快捷操作</th></tr></thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="panel-site" class="portal-card" hidden>
+          <strong>官网与桌面端「获取兑换码 / 购买会员」引导配置</strong>
+          <div class="card-sub">保存后官网、个人中心与桌面客户端即时生效，无需重新打包。</div>
+          <div class="acct-two">
+            <div class="p-field"><label for="pg-url">购买 / 自动发卡店铺链接（可选）</label><input id="pg-url" type="text" placeholder="例如 https://afdian.com/... 或面包多/小红书店链接" /></div>
+            <div class="p-field"><label for="pg-label">按钮文字</label><input id="pg-label" type="text" placeholder="获取兑换码 / 购买会员" /></div>
+          </div>
+          <div class="acct-two">
+            <div class="p-field"><label for="pg-wechat">客服微信 / 联系号（可选）</label><input id="pg-wechat" type="text" placeholder="填入后官网与客户端显示一键复制按钮" /></div>
+            <div class="p-field"><label for="pg-note">引导说明文案</label><input id="pg-note" type="text" placeholder="例如套餐价格、发卡方式或售后说明" /></div>
+          </div>
+          <div><button type="button" class="btn btn-primary btn-sm" id="btn-save-purchase">保存购买引导配置</button></div>
+
+          <hr class="admin-sep" />
+
+          <strong>官网客户端下载区与页脚配置</strong>
+          <div class="acct-two">
+            <div class="p-field"><label for="sc-dl-url">Windows 安装包下载链接</label><input id="sc-dl-url" type="text" placeholder="https://github.com/.../releases/latest" /></div>
+            <div class="p-field"><label for="sc-dl-ver">显示版本号</label><input id="sc-dl-ver" type="text" placeholder="V0.1.18" /></div>
+          </div>
+          <div class="acct-two">
+            <div class="p-field"><label for="sc-dl-sha">安装包 SHA-256 校验值（可选）</label><input id="sc-dl-sha" type="text" placeholder="留空不显示，填入 64 位 SHA-256" /></div>
+            <div class="p-field"><label for="sc-email">客服联系邮箱（可选）</label><input id="sc-email" type="email" placeholder="support@your-domain.com" /></div>
+          </div>
+          <div class="acct-two">
+            <div class="p-field"><label for="sc-icp">ICP 备案号（国内服务器选填）</label><input id="sc-icp" type="text" placeholder="GitHub Pages / 香港节点免备案留空即可" /></div>
+            <div class="p-field"><label for="sc-dl-notes">下载区说明文字</label><input id="sc-dl-notes" type="text" placeholder="支持 Windows 10/11 64 位…" /></div>
+          </div>
+          <div><button type="button" class="btn btn-primary btn-sm" id="btn-save-site">保存官网下载配置</button></div>
+        </section>
+
+        <section id="panel-mail" class="portal-card" hidden>
+          <strong>真实邮箱验证码发信状态与测试</strong>
+          <div id="mail-status-summary" class="card-sub">正在读取…</div>
+          <div class="inline-row">
+            <input id="test-mail-to" class="admin-mail-input" type="email" placeholder="输入收件测试邮箱（如你的 QQ / 163 邮箱）" />
+            <button type="button" class="btn btn-primary" id="btn-test-mail">发送测试验证码邮件</button>
+          </div>
+          <details class="security-drawer">
+            <summary>查看环境变量发信配置模板（SMTP / Resend）</summary>
+            <div class="security-body">
+              <pre class="admin-pre"># 方式 A：SMTP（QQ 邮箱 / 163 / 企业邮箱 / 阿里云邮件推送，支持 465 SSL 与 587 STARTTLS）
+MAIL_PROVIDER=smtp
+SMTP_HOST=smtp.qq.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=your_email@qq.com
+SMTP_PASS=你的邮箱SMTP授权码
+MAIL_FROM=your_email@qq.com
+MAIL_FROM_NAME=导演台剧场
+
+# 方式 B：Resend 云邮件 API（适合绑定正式域名大批量发信）
+# MAIL_PROVIDER=resend
+# RESEND_API_KEY=re_xxxxxxxxx
+# MAIL_FROM=noreply@your-domain.com
+
+ALLOW_DEV_CODE_ECHO=0</pre>
+            </div>
+          </details>
+        </section>
+
+        <section id="panel-audit" class="portal-card" hidden>
+          <div class="card-head">
+            <strong>最近 100 条安全审计日志</strong>
+            <input id="search-audit" class="admin-search" type="text" placeholder="按动作 / IP / 详情筛选…" />
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>时间</th><th>动作</th><th>用户 ID</th><th>IP</th><th>详情</th></tr></thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="28" height="28" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>ADMIN CONSOLE</small></span>
+      </a>
+      <nav class="footer-nav" aria-label="页脚链接">
+        <a href="./index.html">产品首页</a>
+        <a href="./account.html">个人中心</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+  (() => {
+    const P = window.DTPortal;
+    const $ = id => document.getElementById(id);
+    let apiBase = P.resolveApiBase();
+    let adminKey = sessionStorage.getItem('dt_admin_session_key') || '';
+    let activeTab = 'codes';
+    let cachedCodes = [];
+    let cachedUsers = [];
+    let cachedLogs = [];
+
+    $('admin-api-base').value = apiBase;
+    if (adminKey) $('admin-key').value = adminKey;
+
+    function notify(text, kind = '') {
+      const el = $('status-msg');
+      el.hidden = !text;
+      el.className = 'portal-msg' + (kind ? ' ' + kind : '');
+      el.textContent = text;
+    }
+
+    async function adminApi(path, opts = {}) {
+      const base = $('admin-api-base').value.trim().replace(/\/+$/, '') || apiBase;
+      if (!base) throw new Error('请先填写账号服务地址（如 http://127.0.0.1:8787 或你的云端 HTTPS 地址）。');
+      const res = await fetch(base + path, {
+        ...opts,
+        headers: {
+          ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(adminKey ? { 'X-Admin-Key': adminKey } : {}),
+          ...(opts.headers || {})
+        }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || ('HTTP ' + res.status));
+      return data;
+    }
+
+    async function loadHealth() {
+      const base = $('admin-api-base').value.trim().replace(/\/+$/, '') || apiBase;
+      if (!base) {
+        $('health-line').textContent = '未配置服务地址：请填写本机或云端账号服务地址后解锁。';
+        $('health-badge').textContent = '待连接';
+        return;
+      }
+      try {
+        const res = await fetch(base + '/health');
+        const h = await res.json();
+        const mailText = h.mailConfigured ? ('真实发信 ' + h.mailProvider + (h.mailFrom ? ' · ' + h.mailFrom : '')) : '控制台测试发信';
+        $('health-line').textContent = '服务在线 · 数据库 ' + (h.dbBackend || 'sqlite') + ' · 签发指纹 ' + h.keyFingerprint + ' · 离线宽限 ' + h.leaseGraceDays + ' 天 · ' + mailText;
+        $('health-badge').textContent = h.mailConfigured ? '正式发信在线' : '测试模式在线';
+        $('mail-status-summary').textContent = '当前发信通道：' + mailText + ' · 图形防刷校验：' + (h.requireCaptcha ? '已开启' : '已关闭') + ' · 冷却间隔：' + (h.emailCooldownSeconds || 60) + ' 秒';
+        $('st-infra').textContent = (h.dbBackend || 'sqlite') + ' / ' + (h.mailProvider || 'console');
+      } catch (e) {
+        $('health-line').textContent = '连接失败：' + e.message;
+        $('health-badge').textContent = '离线';
+      }
+    }
+
+    function renderCodesTable() {
+      const filter = $('filter-codes').value;
+      const list = cachedCodes.filter(c => filter === 'all' ? true : filter === 'unused' ? !c.redeemed_at : Boolean(c.redeemed_at));
+      $('codes-tbody').innerHTML = list.map(c =>
+        '<tr><td><code>' + P.esc(c.code_prefix) + '</code></td><td>' + P.esc(c.plan) + '</td><td>' + (c.permanent ? '永久' : (c.duration_days + ' 天')) + '</td>' +
+        '<td><span class="t-badge ' + (c.redeemed_at ? '' : 'ok') + '">' + (c.redeemed_at ? ('已核销 · ' + P.fmtDate(c.redeemed_at)) : '未使用') + '</span></td>' +
+        '<td>' + P.esc(c.note || '—') + '</td><td>' + P.fmtDate(c.created_at) + '</td></tr>'
+      ).join('') || '<tr><td colspan="6" class="empty-hint">暂无符合条件的兑换码</td></tr>';
+    }
+
+    function renderUsersTable() {
+      const q = $('search-users').value.trim().toLowerCase();
+      const list = q ? cachedUsers.filter(u => (u.email || '').toLowerCase().includes(q) || (u.display_name || '').toLowerCase().includes(q)) : cachedUsers;
+      $('users-tbody').innerHTML = list.map(u =>
+        '<tr><td><strong>' + P.esc(u.email) + '</strong><br><small class="card-sub">' + P.esc(u.display_name || u.id) + '</small></td>' +
+        '<td><span class="t-badge ' + (u.plan !== 'free' ? 'ok' : '') + '">' + P.esc(u.plan) + '</span></td>' +
+        '<td>' + (u.plan === 'lifetime' ? '永久' : P.fmtDate(u.plan_expires_at)) + '</td>' +
+        '<td>' + P.esc(u.max_devices) + '</td>' +
+        '<td><span class="t-badge ' + (u.status === 'active' ? 'ok' : 'bad') + '">' + (u.status === 'active' ? '正常' : '已停用') + '</span></td>' +
+        '<td><div class="inline-row">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-grant="plus" data-uid="' + P.esc(u.id) + '">赠 Plus</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-grant="pro" data-uid="' + P.esc(u.id) + '">赠 Pro 1年</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-grant="lifetime" data-uid="' + P.esc(u.id) + '">升永久</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-toggle="' + (u.status === 'active' ? 'disabled' : 'active') + '" data-uid="' + P.esc(u.id) + '" data-email="' + P.esc(u.email) + '">' + (u.status === 'active' ? '停用' : '恢复') + '</button>' +
+        '</div></td></tr>'
+      ).join('') || '<tr><td colspan="6" class="empty-hint">暂无注册账号</td></tr>';
+    }
+
+    function renderAuditTable() {
+      const q = $('search-audit').value.trim().toLowerCase();
+      const list = q ? cachedLogs.filter(l => (l.action + ' ' + l.ip + ' ' + l.detail_json).toLowerCase().includes(q)) : cachedLogs;
+      $('audit-tbody').innerHTML = list.map(l =>
+        '<tr><td>' + P.fmtDate(l.created_at) + '</td><td><code>' + P.esc(l.action) + '</code></td><td><code>' + P.esc(l.user_id || '—') + '</code></td><td>' + P.esc(l.ip || '—') + '</td><td><code>' + P.esc(l.detail_json) + '</code></td></tr>'
+      ).join('') || '<tr><td colspan="5" class="empty-hint">暂无审计日志</td></tr>';
+    }
+
+    async function refreshAll() {
+      const [codesRes, usersRes, auditRes, purchaseRes, siteRes] = await Promise.all([
+        adminApi('/v1/admin/redeem-codes?limit=200'),
+        adminApi('/v1/admin/users?limit=200'),
+        adminApi('/v1/admin/audit-logs?limit=100'),
+        adminApi('/v1/admin/settings/purchase').catch(() => null),
+        adminApi('/v1/admin/settings/site').catch(() => null)
+      ]);
+      cachedCodes = codesRes.codes || [];
+      cachedUsers = usersRes.users || [];
+      cachedLogs = auditRes.logs || [];
+
+      $('st-users').textContent = String(cachedUsers.length);
+      $('st-paid').textContent = String(cachedUsers.filter(u => u.plan !== 'free' && u.status === 'active').length);
+      $('st-codes').textContent = String(cachedCodes.filter(c => !c.redeemed_at).length);
+
+      renderCodesTable();
+      renderUsersTable();
+      renderAuditTable();
+
+      if (purchaseRes) {
+        $('pg-url').value = purchaseRes.purchaseUrl || '';
+        $('pg-label').value = purchaseRes.purchaseLabel || '获取兑换码 / 购买会员';
+        $('pg-wechat').value = purchaseRes.contactWechat || '';
+        $('pg-note').value = purchaseRes.contactNote || '';
+      }
+      if (siteRes) {
+        $('sc-dl-url').value = siteRes.downloadUrl || '';
+        $('sc-dl-ver').value = siteRes.downloadVersion || 'V0.1.18';
+        $('sc-dl-sha').value = siteRes.downloadSha256 || '';
+        $('sc-email').value = siteRes.supportEmail || '';
+        $('sc-icp').value = siteRes.icpNumber || '';
+        $('sc-dl-notes').value = siteRes.downloadNotes || '';
+      }
+    }
+
+    async function unlock() {
+      apiBase = $('admin-api-base').value.trim().replace(/\/+$/, '') || apiBase;
+      adminKey = $('admin-key').value.trim();
+      if (!adminKey) return notify('请先输入 ADMIN_API_KEY。', 'err');
+      $('btn-unlock').disabled = true;
+      try {
+        await loadHealth();
+        await refreshAll();
+        sessionStorage.setItem('dt_admin_session_key', adminKey);
+        $('unlock-card').hidden = true;
+        $('workspace').hidden = false;
+        $('btn-lock').hidden = false;
+        notify('运营后台已安全解锁。', 'ok');
+      } catch (e) {
+        sessionStorage.removeItem('dt_admin_session_key');
+        $('workspace').hidden = true;
+        notify('解锁失败：' + e.message, 'err');
+      } finally {
+        $('btn-unlock').disabled = false;
+      }
+    }
+
+    $('btn-unlock').onclick = unlock;
+    $('admin-key').addEventListener('keydown', e => { if (e.key === 'Enter') unlock(); });
+    $('btn-lock').onclick = () => {
+      adminKey = '';
+      sessionStorage.removeItem('dt_admin_session_key');
+      $('admin-key').value = '';
+      $('workspace').hidden = true;
+      $('unlock-card').hidden = false;
+      $('btn-lock').hidden = true;
+      notify('运营后台已锁定退出。');
+    };
+    $('btn-refresh').onclick = () => Promise.all([refreshAll(), loadHealth()]).then(() => notify('数据已刷新。', 'ok')).catch(e => notify(e.message, 'err'));
+
+    document.querySelectorAll('.admin-tabs .auth-tab').forEach(btn => {
+      btn.onclick = () => {
+        activeTab = btn.dataset.tab;
+        document.querySelectorAll('.admin-tabs .auth-tab').forEach(b => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        ['codes', 'users', 'site', 'mail', 'audit'].forEach(k => { $('panel-' + k).hidden = k !== activeTab; });
+      };
+    });
+
+    document.querySelectorAll('.pwd-eye').forEach(btn => {
+      btn.onclick = () => {
+        const inp = $(btn.dataset.eye);
+        const next = inp.type === 'password' ? 'text' : 'password';
+        inp.type = next;
+        btn.textContent = next === 'text' ? '隐藏' : '显示';
+      };
+    });
+
+    $('issue-plan').onchange = () => {
+      const p = $('issue-plan').value;
+      $('issue-days').value = p === 'plus' ? '31' : p === 'pro' ? '365' : '0';
+    };
+    $('filter-codes').onchange = renderCodesTable;
+    $('search-users').addEventListener('input', renderUsersTable);
+    $('search-audit').addEventListener('input', renderAuditTable);
+
+    $('btn-issue').onclick = async () => {
+      $('btn-issue').disabled = true;
+      try {
+        const res = await adminApi('/v1/admin/redeem-codes', {
+          method: 'POST',
+          body: JSON.stringify({
+            plan: $('issue-plan').value,
+            count: Number($('issue-count').value) || 1,
+            durationDays: Number($('issue-days').value) || 0,
+            note: $('issue-note').value.trim()
+          })
+        });
+        $('issued-box').hidden = false;
+        $('issued-summary').textContent = '已生成 ' + res.count + ' 枚 ' + res.plan.toUpperCase() + ' 兑换码（批次 ' + res.batchId + '）';
+        $('issued-output').value = (res.codes || []).join('\n');
+        notify('批量生成兑换码成功！', 'ok');
+        await refreshAll();
+      } catch (e) { notify(e.message, 'err'); }
+      finally { $('btn-issue').disabled = false; }
+    };
+
+    $('btn-copy-codes').onclick = async () => {
+      await navigator.clipboard.writeText($('issued-output').value || '');
+      notify('已复制全部兑换码到剪贴板。', 'ok');
+    };
+    $('btn-export-codes').onclick = () => {
+      const text = $('issued-output').value || '';
+      if (!text) return;
+      const blob = new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'director-theater-codes-' + new Date().toISOString().slice(0, 10) + '.txt';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    $('users-tbody').onclick = async (ev) => {
+      const btn = ev.target.closest('button');
+      if (!btn) return;
+      const uid = btn.dataset.uid;
+      try {
+        if (btn.dataset.grant) {
+          const plan = btn.dataset.grant;
+          const days = plan === 'plus' ? 31 : 365;
+          const planExpiresAt = plan === 'lifetime' ? null : new Date(Date.now() + days * 86400000).toISOString();
+          await adminApi('/v1/admin/users/' + encodeURIComponent(uid), { method: 'PATCH', body: JSON.stringify({ plan, planExpiresAt }) });
+          notify('已更新用户套餐为 ' + plan + '。', 'ok');
+        } else if (btn.dataset.toggle) {
+          const nextStatus = btn.dataset.toggle;
+          if (nextStatus === 'disabled' && !confirm('确认停用账号「' + (btn.dataset.email || uid) + '」？停用后该账号所有设备会话将立即失效。')) return;
+          await adminApi('/v1/admin/users/' + encodeURIComponent(uid), { method: 'PATCH', body: JSON.stringify({ status: nextStatus }) });
+          notify('已更新账号状态为 ' + (nextStatus === 'active' ? '正常' : '已停用') + '。', 'ok');
+        }
+        await refreshAll();
+      } catch (e) { notify(e.message, 'err'); }
+    };
+
+    $('btn-save-purchase').onclick = async () => {
+      try {
+        const res = await adminApi('/v1/admin/settings/purchase', {
+          method: 'PUT',
+          body: JSON.stringify({
+            purchaseUrl: $('pg-url').value.trim(),
+            purchaseLabel: $('pg-label').value.trim(),
+            contactWechat: $('pg-wechat').value.trim(),
+            contactNote: $('pg-note').value.trim()
+          })
+        });
+        notify(res.message || '购买引导配置已保存。', 'ok');
+      } catch (e) { notify(e.message, 'err'); }
+    };
+
+    $('btn-save-site').onclick = async () => {
+      try {
+        const res = await adminApi('/v1/admin/settings/site', {
+          method: 'PUT',
+          body: JSON.stringify({
+            downloadUrl: $('sc-dl-url').value.trim(),
+            downloadVersion: $('sc-dl-ver').value.trim(),
+            downloadSha256: $('sc-dl-sha').value.trim(),
+            supportEmail: $('sc-email').value.trim(),
+            icpNumber: $('sc-icp').value.trim(),
+            downloadNotes: $('sc-dl-notes').value.trim()
+          })
+        });
+        notify(res.message || '官网下载配置已保存。', 'ok');
+      } catch (e) { notify(e.message, 'err'); }
+    };
+
+    $('btn-test-mail').onclick = async () => {
+      const email = $('test-mail-to').value.trim();
+      if (!email) return notify('请先填写收件测试邮箱。', 'err');
+      $('btn-test-mail').disabled = true;
+      try {
+        const res = await adminApi('/v1/admin/mail/test', { method: 'POST', body: JSON.stringify({ email }) });
+        notify(res.message, 'ok');
+      } catch (e) { notify('发信测试失败：' + e.message, 'err'); }
+      finally { $('btn-test-mail').disabled = false; }
+    };
+
+    loadHealth();
+    if (adminKey && apiBase) unlock();
+  })();
+  </script>
+</body>
+</html>

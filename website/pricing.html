@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="导演台剧场会员方案对比、Windows x64 安装包下载与常见问题解答。">
+  <title>会员与下载 · 导演台剧场官网</title>
+  <link rel="icon" href="assets/mark.png" type="image/png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="config.js"></script>
+  <script src="portal-common.js"></script>
+  <script src="site.js"></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="34" height="34" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="primary-nav" aria-label="官网主导航">
+        <a href="./index.html">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html" aria-current="page">会员与下载</a>
+      </nav>
+      <div class="header-actions">
+        <a class="header-link" href="https://github.com/shanxixi0329-dev/DirectorTheater" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题"></button>
+        <a class="btn btn-primary btn-sm" id="nav-auth-btn" href="./auth.html">登录 / 注册</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="workspace-main">
+    <div class="shell workspace-stack">
+      <section class="page-bar" aria-labelledby="pr-title">
+        <div class="page-bar-copy">
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>会员方案、客户端下载与支持</p>
+          <h1 id="pr-title">免费下载试用，按需升级会员</h1>
+          <p>一个邮箱账号互通官网个人中心与桌面客户端，联网一次即可享 14 天签名离线宽限。</p>
+        </div>
+        <div class="view-tabs" role="tablist" aria-label="切换会员与下载视图" data-view-tabs>
+          <button type="button" class="view-tab" id="vtab-pricing" role="tab" aria-controls="view-pricing" aria-selected="true" data-hash="pricing"><span class="view-tab-num">01</span>会员方案</button>
+          <button type="button" class="view-tab" id="vtab-download" role="tab" aria-controls="view-download" aria-selected="false" data-hash="download"><span class="view-tab-num">02</span>Windows 下载</button>
+          <button type="button" class="view-tab" id="vtab-faq" role="tab" aria-controls="view-faq" aria-selected="false" data-hash="faq"><span class="view-tab-num">03</span>常见问题</button>
+        </div>
+      </section>
+
+      <!-- View 01: Pricing Plans -->
+      <section class="subpanel" id="view-pricing" role="tabpanel" aria-labelledby="vtab-pricing">
+        <div class="pricing-grid">
+          <article class="plan-card">
+            <div class="plan-top"><span class="plan-name">免费体验</span></div>
+            <div class="plan-price">¥0 <small>/ 7 天试用</small></div>
+            <ul class="plan-list">
+              <li>最多绑定 2 台桌面设备</li>
+              <li>完整项目管理与基础编辑</li>
+              <li>支持自行导入规则文件</li>
+            </ul>
+            <a class="btn btn-secondary btn-full" href="./auth.html?mode=register">免费注册体验</a>
+          </article>
+
+          <article class="plan-card">
+            <div class="plan-top"><span class="plan-name">Plus 会员</span></div>
+            <div class="plan-price">¥7 <small>/ 月</small></div>
+            <ul class="plan-list">
+              <li>最多绑定 2 台桌面设备</li>
+              <li>解锁全部内置生产提示词</li>
+              <li>14 天签名离线宽限租约</li>
+            </ul>
+            <a class="btn btn-secondary btn-full js-buy-link" href="./account.html">获取兑换码 / 购买会员</a>
+          </article>
+
+          <article class="plan-card is-featured">
+            <div class="plan-top"><span class="plan-name">Pro 会员</span><span class="plan-pill">推荐</span></div>
+            <div class="plan-price">¥50 <small>/ 年</small></div>
+            <ul class="plan-list">
+              <li>最多绑定 3 台桌面设备</li>
+              <li>解锁全部内置生产提示词</li>
+              <li>长期稳定创作性价比首选</li>
+            </ul>
+            <a class="btn btn-primary btn-full js-buy-link" href="./account.html">获取兑换码 / 购买会员</a>
+          </article>
+
+          <article class="plan-card">
+            <div class="plan-top"><span class="plan-name">永久会员</span><span class="plan-pill">买断</span></div>
+            <div class="plan-price">¥99 <small>/ 一次买断</small></div>
+            <ul class="plan-list">
+              <li>最多绑定 5 台桌面设备</li>
+              <li>永久开放编辑与内置提示词</li>
+              <li>无需续费，多机自由换绑</li>
+            </ul>
+            <a class="btn btn-secondary btn-full js-buy-link" href="./account.html">获取兑换码 / 购买会员</a>
+          </article>
+        </div>
+
+        <div class="guide-bar">
+          <p id="pricing-sub">免费注册邮箱账号即可体验；获取兑换码后在官网个人中心或桌面端输入即可即时升级。</p>
+          <div class="inline-row">
+            <a class="btn btn-secondary btn-sm" href="./account.html">已有兑换码？去兑换 →</a>
+            <button type="button" class="btn btn-primary btn-sm" data-switch-view="download">前往 Windows 下载 ↓</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 02: Windows Download -->
+      <section class="subpanel" id="view-download" role="tabpanel" aria-labelledby="vtab-download" hidden>
+        <div class="download-grid">
+          <article class="download-card">
+            <p class="eyebrow" id="dl-ver-label">Windows x64 · V0.1.18</p>
+            <h2>下载 Windows 桌面客户端</h2>
+            <p id="dl-notes">到 GitHub 发布页下载 <code>DirectorTheater-Setup-…-win-x64.exe</code>。支持 Windows 10 / 11 64 位，本地剧本与工程文件完全保存在你的电脑中，安装后登录官网邮箱账号即可同步会员权益。</p>
+            <div class="inline-row">
+              <a class="btn btn-primary" id="download-link" href="https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↓</span> 下载最新版安装包</a>
+              <a class="btn btn-secondary" href="./account.html">打开个人中心 / 兑换会员</a>
+              <button type="button" class="btn btn-ghost" id="copy-download" hidden>复制下载链接</button>
+            </div>
+            <div class="sha-box" id="dl-sha-box" hidden>SHA-256：<code id="dl-sha-val"></code></div>
+            <p class="copy-status" id="copy-status" role="status"></p>
+            <input class="copy-field" id="copy-fallback" type="text" aria-label="Windows 下载页链接" readonly hidden>
+          </article>
+
+          <div class="related-stack" aria-label="下载相关快捷入口">
+            <a class="related-item" href="./workflow.html#demo">
+              <strong>先看 29 秒官方宣传片</strong>
+              <span>了解改稿、拆分镜、样片截图审片全流程</span>
+              <b aria-hidden="true">→</b>
+            </a>
+            <a class="related-item" href="./auth.html?mode=register">
+              <strong>注册统一官网邮箱账号</strong>
+              <span>支持 6 位邮箱验证码注册与桌面端一键授权</span>
+              <b aria-hidden="true">→</b>
+            </a>
+            <a class="related-item" href="https://github.com/shanxixi0329-dev/DirectorTheater/releases" target="_blank" rel="noopener noreferrer">
+              <strong>查看历史版本与 SHA256 校验</strong>
+              <span>GitHub Releases 完整更新日志与校验文件</span>
+              <b aria-hidden="true">↗</b>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 03: FAQ -->
+      <section class="subpanel" id="view-faq" role="tabpanel" aria-labelledby="vtab-faq" hidden>
+        <div class="faq-grid">
+          <aside class="faq-aside">
+            <p class="eyebrow">使用帮助</p>
+            <h2>常见问题</h2>
+            <p>源代码、图文上手指南与问题反馈均托管在 GitHub 公开仓库。</p>
+            <a class="text-link" href="https://github.com/shanxixi0329-dev/DirectorTheater" target="_blank" rel="noopener noreferrer">访问 GitHub 仓库 ↗</a>
+          </aside>
+
+          <div class="faq-list">
+            <details open>
+              <summary>用手机打开官网后，怎么安装软件？</summary>
+              <p>官网可在手机浏览并完成账号注册与会员兑换。桌面软件适用于 Windows x64，可在「Windows 下载」页复制链接发到电脑浏览器打开下载。</p>
+            </details>
+            <details>
+              <summary>换电脑后，怎么继续原来的项目？</summary>
+              <p>在新电脑上安装应用，复制完整项目目录或打开共享目录；用同一个官网邮箱账号登录即可自动同步会员权益，旧电脑可在个人中心随时解绑。</p>
+            </details>
+            <details>
+              <summary>一定要配置 AI 服务才能使用吗？</summary>
+              <p>打开项目、编辑剧本、整理分镜和处理审片意见都可以直接使用。仅在使用 AI 辅助生成时，再在规则与设置页配置你自己的 AI 接口。</p>
+            </details>
+            <details>
+              <summary>制作台绑定视频遇到问题怎么办？</summary>
+              <p>读取视频时长依赖 FFmpeg 的 <code>ffprobe</code>。把 <code>ffprobe</code> 所在目录添加到系统 <code>PATH</code> 后，重启应用即可。</p>
+            </details>
+            <details>
+              <summary>7 天试用到期后怎么继续编辑？</summary>
+              <p>到期后仍可阅读项目。获取兑换码后在官网「个人中心」或客户端「账号与设置」中输入即可即时升级；同时继续兼容传统 <code>.dtlicense</code> 离线授权文件。</p>
+              <a class="text-link" href="./account.html">前往个人中心兑换 →</a>
+            </details>
+            <details>
+              <summary>安装包为什么会显示未知发布者？</summary>
+              <p>Windows 安装包目前未做商业代码签名，系统可能提示未知发布者或 SmartScreen。请从 GitHub Releases 下载并用同页的 <code>SHA256SUMS.txt</code> 核对文件。</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="28" height="28" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small id="footer-sub">DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="footer-nav" aria-label="页脚链接">
+        <a href="./index.html">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./account.html">个人中心</a>
+        <a href="./admin.html">运营后台</a>
+        <a href="./terms.html">用户协议</a>
+        <a href="./privacy.html">隐私政策</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+  (() => {
+    const P = window.DTPortal;
+    if (!P) return;
+    const cfg = window.DT_SITE_CONFIG || {};
+    const apiBase = P.resolveApiBase();
+    function applyDynamic(sc, pg) {
+      if (sc?.downloadUrl) document.getElementById('download-link').href = sc.downloadUrl;
+      if (sc?.downloadVersion) document.getElementById('dl-ver-label').textContent = 'Windows x64 · ' + sc.downloadVersion;
+      if (sc?.downloadNotes) document.getElementById('dl-notes').textContent = sc.downloadNotes;
+      if (sc?.downloadSha256) {
+        document.getElementById('dl-sha-box').hidden = false;
+        document.getElementById('dl-sha-val').textContent = sc.downloadSha256;
+      }
+      const buyUrl = pg?.purchaseUrl || cfg.purchaseUrl || '';
+      const buyLabel = pg?.purchaseLabel || cfg.purchaseLabel || '获取兑换码 / 购买会员';
+      const wx = pg?.contactWechat || cfg.contactWechat || '';
+      if (wx) document.getElementById('pricing-sub').textContent = '免费注册邮箱账号即可体验；获取兑换码后在个人中心或桌面端输入即可秒开通 · 客服微信：' + wx;
+      document.querySelectorAll('.js-buy-link').forEach(a => {
+        a.textContent = buyLabel;
+        if (buyUrl) { a.href = buyUrl; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+      });
+      if (sc?.icpNumber) document.getElementById('footer-sub').textContent = 'DIRECTOR THEATER · ' + sc.icpNumber;
+    }
+    applyDynamic(null, null);
+    if (apiBase) {
+      Promise.all([
+        fetch(apiBase + '/v1/public/site-config').then(r => r.ok ? r.json() : null).catch(() => null),
+        fetch(apiBase + '/v1/public/purchase-guide').then(r => r.ok ? r.json() : null).catch(() => null)
+      ]).then(([sc, pg]) => { if (sc || pg) applyDynamic(sc, pg); });
+    }
+  })();
+  </script>
+</body>
+</html>

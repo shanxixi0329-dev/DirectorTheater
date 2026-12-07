@@ -102,6 +102,28 @@ test('account-service refuses fake login when unconfigured, and executes real HT
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {
+      if (req.url === '/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, mailConfigured: true, mailProvider: 'smtp', requireCaptcha: true, emailCooldownSeconds: 60, portalEnabled: true }));
+        return;
+      }
+      if (req.url === '/v1/auth/captcha') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ captchaId: 'cap_test', imageDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', expiresIn: 300 }));
+        return;
+      }
+      if (req.url === '/v1/auth/desktop-exchange') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          accountId: 'acc_42',
+          accountLabel: 'studio@example.com',
+          displayName: '总导演',
+          accessToken: 'tok_access_browser',
+          refreshToken: 'tok_refresh_browser',
+          leaseToken: makeLease(14)
+        }));
+        return;
+      }
       if (req.url === '/v1/auth/send-code') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, channel: 'console', devCode: '654321', message: '验证码已发送' }));
@@ -204,6 +226,40 @@ test('account-service refuses fake login when unconfigured, and executes real HT
     // 4. Logout clears session
     const st3 = await svc.logout();
     assert.equal(st3.authenticated, false);
+
+    // 4b. Health, graphic captcha, and Official Website browser PKCE loopback callback flow
+    const health = await svc.getServerHealth();
+    assert.equal(health.online, true);
+    assert.equal(health.mailConfigured, true);
+    const cap = await svc.fetchCaptcha();
+    assert.equal(cap.captchaId, 'cap_test');
+
+    let openedAuthUrl = '';
+    let completedStatus = null;
+    const donePromise = new Promise((resolve, reject) => {
+      void svc.startBrowserAuth({
+        mode: 'register',
+        openExternal: async u => { openedAuthUrl = u; },
+        onCompleted: (err, st) => { if (err) reject(err); else { completedStatus = st; resolve(st); } }
+      }).then(async started => {
+        const parsedAuth = new URL(started.authUrl);
+        assert.equal(parsedAuth.searchParams.get('client'), 'desktop');
+        assert.equal(parsedAuth.searchParams.get('mode'), 'register');
+        assert.ok(parsedAuth.searchParams.get('code_challenge'));
+        const cbUrl = new URL(started.redirectUri);
+        cbUrl.searchParams.set('code', 'DTG-mock-one-time-code');
+        cbUrl.searchParams.set('state', started.state);
+        const cbRes = await fetch(cbUrl.toString());
+        assert.equal(cbRes.status, 200);
+        const cbHtml = await cbRes.text();
+        assert.ok(cbHtml.includes('桌面端登录成功'));
+      }).catch(reject);
+    });
+    await donePromise;
+    assert.ok(openedAuthUrl.includes('/auth?'));
+    assert.equal(completedStatus.authenticated, true);
+    assert.equal(completedStatus.lease.plan, 'pro');
+    await svc.logout();
 
     // 5. Bundled default server config works automatically when user has not explicitly configured
     const bundledTmp = await fs.mkdtemp(path.join(os.tmpdir(), 'dt-account-bundled-'));

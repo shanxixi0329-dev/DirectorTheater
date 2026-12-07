@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>账号登录与注册 · 导演台剧场官网</title>
+  <link rel="icon" href="assets/mark.png" type="image/png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="config.js"></script>
+  <script src="portal-common.js"></script>
+  <script src="site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="34" height="34" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="primary-nav" aria-label="官网主导航">
+        <a href="./index.html">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html">会员与下载</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题"></button>
+        <a class="btn btn-secondary btn-sm" href="./pricing.html#download">下载客户端 ↓</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="portal-main">
+    <div class="shell auth-grid">
+      <section class="auth-aside">
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>统一账号 · 官网 &amp; 桌面端</p>
+        <h1>一个邮箱账号，<br>打通官网与导演台桌面端</h1>
+        <p>支持真实邮箱 6 位验证码校验、强密码保护与多设备在线解绑。在官网浏览器登录管理设备不会占用你的桌面端设备名额。</p>
+        <div class="aside-list">
+          <div class="aside-item">
+            <strong>真实邮箱验证流程</strong>
+            <small>发送前通过图形验证码防刷，验证码 10 分钟有效、60 秒冷却保护，防止恶意轰炸。</small>
+          </div>
+          <div class="aside-item">
+            <strong>桌面客户端一键回跳授权</strong>
+            <small>采用一次性 PKCE 安全授权码，完成官网登录后自动回传桌面端，绝不暴露明文密码。</small>
+          </div>
+          <div class="aside-item">
+            <strong>本地创作文件绝对私密</strong>
+            <small>剧本、分镜与素材完全留在你的电脑里，账号只同步会员身份与设备授权。</small>
+          </div>
+        </div>
+      </section>
+
+      <section class="portal-card">
+        <div id="desktop-banner" class="desktop-banner" hidden>
+          <strong>正在授权登录「导演台剧场」桌面客户端</strong>
+          <span id="desktop-banner-detail">登录或注册完成后将自动返回桌面端并同步你的会员权益。</span>
+        </div>
+
+        <div id="no-api-banner" class="portal-msg warn" hidden>
+          <strong>提示：</strong>官网静态页尚未绑定云端账号服务地址。完成免费后端部署后，在 <code>website/config.js</code> 填入 <code>apiBaseUrl</code> 即可启用。
+        </div>
+
+        <div id="dev-mail-banner" class="portal-msg warn" hidden>
+          <strong>本机测试发信提示：</strong>当前服务端尚未配置真实 SMTP / Resend 密钥，验证码会输出至服务端控制台。
+        </div>
+
+        <div id="already-signed-in" class="portal-msg portal-stack" hidden>
+          <div><strong>你已在当前浏览器登录：</strong><span id="current-user-email"></span></div>
+          <div class="inline-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-authorize-current">授权此账号登录桌面客户端</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-switch-account">切换账号</button>
+          </div>
+        </div>
+
+        <div id="grant-success-box" class="grant-box" hidden>
+          <strong>桌面端授权已完成</strong>
+          <div id="grant-status-text">正在自动跳转回导演台桌面端…</div>
+          <div id="grant-manual-wrap" hidden>
+            <div class="card-sub">如果浏览器未自动唤醒桌面端，可复制下方一次性授权码粘贴回客户端：</div>
+            <code id="grant-code-display"></code>
+            <div class="inline-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-copy-grant">复制一次性授权码</button>
+              <a class="btn btn-secondary btn-sm" href="./account.html">前往个人中心</a>
+            </div>
+          </div>
+        </div>
+
+        <div id="auth-form-wrap" class="portal-stack">
+          <div class="auth-tabs" id="primary-tabs" role="tablist">
+            <button type="button" class="auth-tab active" data-view="login" role="tab" aria-selected="true">账号登录</button>
+            <button type="button" class="auth-tab" data-view="register" role="tab" aria-selected="false">邮箱注册</button>
+          </div>
+
+          <div id="reset-head" class="sub-switch" hidden>
+            <strong class="sub-switch-title">重置账号密码</strong>
+            <button type="button" class="link-btn" id="btn-back-login">← 返回登录</button>
+          </div>
+
+          <div id="login-method-row" class="sub-switch">
+            <div class="sub-pills">
+              <button type="button" class="link-btn" id="btn-login-password">密码登录</button>
+              <button type="button" class="link-btn muted" id="btn-login-code">邮箱验证码登录</button>
+            </div>
+            <button type="button" class="link-btn muted" id="btn-goto-reset">忘记密码？</button>
+          </div>
+
+          <div id="form-msg" class="portal-msg" role="alert" hidden></div>
+
+          <form id="auth-form" class="portal-stack" novalidate>
+            <div class="p-field">
+              <label for="f-email"><span>邮箱地址</span><span class="field-hint" id="hint-email"></span></label>
+              <input id="f-email" type="email" placeholder="name@example.com" autocomplete="email" required />
+            </div>
+
+            <div class="p-field" id="wrap-captcha" hidden>
+              <label for="f-captcha"><span>图形防刷验证码</span><span class="field-hint">点击图片可刷新</span></label>
+              <div class="inline-row">
+                <input id="f-captcha" type="text" maxlength="6" placeholder="输入右侧 4 位字符" autocomplete="off" />
+                <button type="button" class="captcha-btn" id="btn-refresh-captcha" title="点击刷新图形验证码" aria-label="刷新图形验证码">
+                  <img id="captcha-img" alt="图形验证码" hidden />
+                  <span id="captcha-placeholder">加载中…</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="p-field" id="wrap-code" hidden>
+              <label for="f-code"><span>6 位邮箱验证码</span><span class="field-hint" id="hint-code"></span></label>
+              <div class="inline-row">
+                <input id="f-code" type="text" inputmode="numeric" maxlength="6" placeholder="输入邮箱收到的 6 位数字" autocomplete="one-time-code" />
+                <button type="button" class="btn btn-secondary" id="btn-send-code">获取验证码</button>
+              </div>
+            </div>
+
+            <div class="p-field" id="wrap-password">
+              <label for="f-password" id="lbl-password">登录密码</label>
+              <div class="pwd-wrap">
+                <input id="f-password" type="password" placeholder="请输入密码" autocomplete="current-password" />
+                <button type="button" class="pwd-eye" data-eye="f-password">显示</button>
+              </div>
+              <div id="pwd-strength" class="strength" hidden>
+                <div class="strength-bars"><span></span><span></span><span></span></div>
+                <small id="pwd-strength-text">至少 8 位，需同时包含字母和数字</small>
+              </div>
+            </div>
+
+            <div class="p-field" id="wrap-confirm" hidden>
+              <label for="f-confirm"><span>确认密码</span><span class="field-hint" id="hint-confirm"></span></label>
+              <div class="pwd-wrap">
+                <input id="f-confirm" type="password" placeholder="请再次输入相同密码" autocomplete="new-password" />
+                <button type="button" class="pwd-eye" data-eye="f-confirm">显示</button>
+              </div>
+            </div>
+
+            <div class="p-field" id="wrap-name" hidden>
+              <label for="f-name">称呼 / 工作室名（可选）</label>
+              <input id="f-name" type="text" maxlength="40" placeholder="例如：林导演 / 某某剧组" />
+            </div>
+
+            <label class="terms-row" id="wrap-terms" hidden>
+              <input id="f-terms" type="checkbox" />
+              <span>我已阅读并同意 <a href="./terms.html" target="_blank">《导演台剧场用户协议》</a> 和 <a href="./privacy.html" target="_blank">《隐私政策》</a></span>
+            </label>
+
+            <button type="submit" class="btn btn-primary btn-full" id="btn-submit">登录账号</button>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="./index.html">
+        <img class="brand-mark" src="assets/mark.png" width="28" height="28" alt="">
+        <span class="brand-text"><strong>导演台剧场</strong><small>DIRECTOR THEATER</small></span>
+      </a>
+      <nav class="footer-nav" aria-label="页脚链接">
+        <a href="./index.html">产品首页</a>
+        <a href="./workflow.html">功能与演示</a>
+        <a href="./pricing.html">会员与下载</a>
+        <a href="./terms.html">用户协议</a>
+        <a href="./privacy.html">隐私政策</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+  (() => {
+    const P = window.DTPortal;
+    const params = new URLSearchParams(location.search);
+    const apiBase = P.resolveApiBase();
+    const isDesktopFlow = params.get('client') === 'desktop';
+    const desktopState = params.get('state') || '';
+    const codeChallenge = params.get('code_challenge') || '';
+    const desktopDeviceId = params.get('device_id') || '';
+    const desktopDeviceName = params.get('device_name') || '';
+    const redirectUri = params.get('redirect_uri') || '';
+    const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+    const $ = id => document.getElementById(id);
+    let view = params.get('mode') === 'register' ? 'register' : params.get('mode') === 'reset' ? 'reset' : 'login';
+    let loginMethod = params.get('method') === 'code' ? 'code' : 'password';
+    let requireCaptcha = true;
+    let cooldownDefault = 60;
+    let captchaId = '';
+    let cooldownLeft = 0;
+    let cooldownTimer = null;
+    let submitting = false;
+
+    if (!apiBase) $('no-api-banner').hidden = false;
+    if (isDesktopFlow) {
+      $('desktop-banner').hidden = false;
+      if (desktopDeviceName || desktopDeviceId) {
+        $('desktop-banner-detail').textContent = '目标设备：' + (desktopDeviceName || desktopDeviceId) + ' · 完成后将自动返回客户端。';
+      }
+    }
+
+    function showMsg(text, kind = '') {
+      const el = $('form-msg');
+      el.hidden = !text;
+      el.className = 'portal-msg' + (kind ? ' ' + kind : '');
+      el.textContent = text;
+    }
+
+    async function loadCaptcha() {
+      if (!requireCaptcha || !apiBase) return;
+      $('captcha-placeholder').hidden = false;
+      $('captcha-placeholder').textContent = '刷新中…';
+      $('captcha-img').hidden = true;
+      try {
+        const res = await P.apiFetch(apiBase, '/v1/auth/captcha');
+        captchaId = res.captchaId || '';
+        $('captcha-img').src = res.imageDataUrl || '';
+        $('captcha-img').hidden = false;
+        $('captcha-placeholder').hidden = true;
+        $('f-captcha').value = '';
+      } catch (e) {
+        $('captcha-placeholder').textContent = '点击重试';
+        showMsg('图形验证码加载失败：' + e.message, 'err');
+      }
+    }
+
+    function startCooldown(seconds) {
+      cooldownLeft = Math.max(1, Number(seconds) || cooldownDefault || 60);
+      clearInterval(cooldownTimer);
+      const tick = () => {
+        const btn = $('btn-send-code');
+        if (cooldownLeft <= 0) {
+          clearInterval(cooldownTimer);
+          btn.disabled = false;
+          btn.textContent = '重新获取';
+        } else {
+          btn.disabled = true;
+          btn.textContent = cooldownLeft + 's 后重发';
+          cooldownLeft -= 1;
+        }
+      };
+      tick();
+      cooldownTimer = setInterval(tick, 1000);
+    }
+
+    function updateFieldHints() {
+      const email = $('f-email').value.trim();
+      const emailHint = $('hint-email');
+      $('f-email').classList.remove('is-valid', 'is-invalid');
+      if (!email) { emailHint.textContent = ''; emailHint.className = 'field-hint'; }
+      else if (EMAIL_RE.test(email)) { emailHint.textContent = '格式正确 ✓'; emailHint.className = 'field-hint ok'; $('f-email').classList.add('is-valid'); }
+      else { emailHint.textContent = '请输入完整邮箱'; emailHint.className = 'field-hint err'; $('f-email').classList.add('is-invalid'); }
+
+      const pwd = $('f-password').value;
+      const st = P.evalPassword(pwd);
+      const stEl = $('pwd-strength');
+      stEl.className = 'strength' + (st.level !== 'none' ? ' ' + st.level : '');
+      $('pwd-strength-text').textContent = st.text;
+
+      const confirm = $('f-confirm').value;
+      const cHint = $('hint-confirm');
+      $('f-confirm').classList.remove('is-valid', 'is-invalid');
+      if (!confirm) { cHint.textContent = ''; cHint.className = 'field-hint'; }
+      else if (confirm === pwd) { cHint.textContent = '两次输入一致 ✓'; cHint.className = 'field-hint ok'; $('f-confirm').classList.add('is-valid'); }
+      else { cHint.textContent = '两次密码不一致'; cHint.className = 'field-hint err'; $('f-confirm').classList.add('is-invalid'); }
+    }
+
+    function syncView() {
+      showMsg('');
+      const needCode = view === 'register' || view === 'reset' || (view === 'login' && loginMethod === 'code');
+      const needPassword = view === 'register' || view === 'reset' || (view === 'login' && loginMethod === 'password');
+      const needConfirm = view === 'register' || view === 'reset';
+
+      $('primary-tabs').hidden = view === 'reset';
+      $('reset-head').hidden = view !== 'reset';
+      $('login-method-row').hidden = view !== 'login';
+
+      document.querySelectorAll('#primary-tabs .auth-tab').forEach(btn => {
+        const active = btn.dataset.view === view;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+      $('btn-login-password').className = 'link-btn' + (loginMethod === 'password' ? '' : ' muted');
+      $('btn-login-code').className = 'link-btn' + (loginMethod === 'code' ? '' : ' muted');
+
+      $('wrap-captcha').hidden = !(needCode && requireCaptcha);
+      $('wrap-code').hidden = !needCode;
+      $('wrap-password').hidden = !needPassword;
+      $('pwd-strength').hidden = !(view === 'register' || view === 'reset');
+      $('wrap-confirm').hidden = !needConfirm;
+      $('wrap-name').hidden = view !== 'register';
+      $('wrap-terms').hidden = view !== 'register';
+
+      $('lbl-password').textContent = view === 'register' ? '设置登录密码' : view === 'reset' ? '设置新密码' : '登录密码';
+      $('f-password').placeholder = view === 'login' ? '请输入密码' : '至少 8 位，包含字母和数字';
+      $('f-password').autocomplete = view === 'login' ? 'current-password' : 'new-password';
+      $('btn-submit').textContent = view === 'register'
+        ? (isDesktopFlow ? '注册并授权桌面端' : '立即注册账号')
+        : view === 'reset'
+          ? '确认重置密码'
+          : (isDesktopFlow ? '登录并授权桌面端' : '登录账号');
+
+      if (needCode && requireCaptcha && !captchaId && apiBase) loadCaptcha();
+    }
+
+    async function completeDesktopGrant() {
+      const res = await P.apiFetch(apiBase, '/v1/auth/desktop-grant', {
+        method: 'POST',
+        auth: true,
+        body: JSON.stringify({ state: desktopState, codeChallenge, deviceId: desktopDeviceId, deviceName: desktopDeviceName })
+      });
+      $('auth-form-wrap').hidden = true;
+      $('already-signed-in').hidden = true;
+      $('grant-success-box').hidden = false;
+      $('grant-code-display').textContent = res.grantCode;
+
+      let safeRedirect = '';
+      if (redirectUri) {
+        try {
+          const u = new URL(redirectUri);
+          const okProto = u.protocol === 'directortheater:' || (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost'));
+          if (okProto) {
+            u.searchParams.set('code', res.grantCode);
+            if (desktopState) u.searchParams.set('state', desktopState);
+            safeRedirect = u.toString();
+          }
+        } catch {}
+      }
+      if (safeRedirect) {
+        $('grant-status-text').textContent = '已生成安全一次性授权码，正在自动返回导演台剧场桌面端…';
+        $('grant-manual-wrap').hidden = false;
+        setTimeout(() => { location.href = safeRedirect; }, 350);
+      } else {
+        $('grant-status-text').textContent = '请复制下方一次性授权码，返回桌面端完成登录。';
+        $('grant-manual-wrap').hidden = false;
+      }
+    }
+
+    async function afterWebAuthenticated(payload) {
+      P.saveSession(payload);
+      if (isDesktopFlow && codeChallenge) await completeDesktopGrant();
+      else location.href = './account.html';
+    }
+
+    document.querySelectorAll('#primary-tabs .auth-tab').forEach(btn => { btn.onclick = () => { view = btn.dataset.view; syncView(); }; });
+    $('btn-login-password').onclick = () => { loginMethod = 'password'; syncView(); };
+    $('btn-login-code').onclick = () => { loginMethod = 'code'; syncView(); };
+    $('btn-goto-reset').onclick = () => { view = 'reset'; syncView(); };
+    $('btn-back-login').onclick = () => { view = 'login'; syncView(); };
+    $('btn-refresh-captcha').onclick = () => loadCaptcha();
+    $('f-email').addEventListener('input', updateFieldHints);
+    $('f-password').addEventListener('input', updateFieldHints);
+    $('f-confirm').addEventListener('input', updateFieldHints);
+    $('f-code').addEventListener('input', e => {
+      e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
+      $('hint-code').textContent = e.target.value.length === 6 ? '已输入 6 位 ✓' : '';
+      $('hint-code').className = e.target.value.length === 6 ? 'field-hint ok' : 'field-hint';
+    });
+
+    document.querySelectorAll('.pwd-eye').forEach(btn => {
+      btn.onclick = () => {
+        const inp = $(btn.dataset.eye);
+        const next = inp.type === 'password' ? 'text' : 'password';
+        inp.type = next;
+        btn.textContent = next === 'text' ? '隐藏' : '显示';
+      };
+    });
+
+    $('btn-send-code').onclick = async () => {
+      showMsg('');
+      const email = $('f-email').value.trim();
+      const captchaCode = $('f-captcha').value.trim();
+      if (!EMAIL_RE.test(email)) return showMsg('请先输入正确的邮箱地址。', 'err');
+      if (requireCaptcha && !captchaCode) return showMsg('请先输入右侧图形验证码，再获取邮箱验证码。', 'err');
+      const purpose = view === 'register' ? 'register' : view === 'reset' ? 'reset' : 'login';
+      $('btn-send-code').disabled = true;
+      $('btn-send-code').textContent = '发送中…';
+      try {
+        const res = await P.apiFetch(apiBase, '/v1/auth/send-code', {
+          method: 'POST',
+          body: JSON.stringify({ email, purpose, captchaId, captchaCode })
+        });
+        startCooldown(res.cooldownSeconds || cooldownDefault);
+        showMsg(res.devCode ? (res.message + '（测试验证码：' + res.devCode + '）') : (res.message || '验证码已发送至邮箱，请查收。'), res.devCode ? 'warn' : 'ok');
+        $('f-code').focus();
+        if (requireCaptcha) loadCaptcha();
+      } catch (e) {
+        $('btn-send-code').disabled = false;
+        $('btn-send-code').textContent = '获取验证码';
+        if (e.data?.retryAfterSeconds) startCooldown(e.data.retryAfterSeconds);
+        if (requireCaptcha) loadCaptcha();
+        showMsg(e.message, 'err');
+      }
+    };
+
+    $('auth-form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (submitting) return;
+      showMsg('');
+      const email = $('f-email').value.trim();
+      const code = $('f-code').value.trim();
+      const password = $('f-password').value;
+      const confirm = $('f-confirm').value;
+      const displayName = $('f-name').value.trim();
+      if (!EMAIL_RE.test(email)) return showMsg('请输入正确的邮箱地址。', 'err');
+      if (view === 'register') {
+        if (!/^\d{6}$/.test(code)) return showMsg('请输入 6 位数字邮箱验证码。', 'err');
+        if (!P.evalPassword(password).ok) return showMsg('密码至少 8 位，且需同时包含字母和数字。', 'err');
+        if (password !== confirm) return showMsg('两次输入的密码不一致，请核对。', 'err');
+        if (!$('f-terms').checked) return showMsg('请先勾选同意《用户协议》与《隐私政策》。', 'err');
+      } else if (view === 'reset') {
+        if (!/^\d{6}$/.test(code)) return showMsg('请输入 6 位数字邮箱验证码。', 'err');
+        if (!P.evalPassword(password).ok) return showMsg('新密码至少 8 位，且需同时包含字母和数字。', 'err');
+        if (password !== confirm) return showMsg('两次输入的新密码不一致，请核对。', 'err');
+      } else if (loginMethod === 'code') {
+        if (!/^\d{6}$/.test(code)) return showMsg('请输入 6 位数字邮箱验证码。', 'err');
+      } else if (!password) {
+        return showMsg('请输入登录密码。', 'err');
+      }
+
+      submitting = true;
+      const origLabel = $('btn-submit').textContent;
+      $('btn-submit').disabled = true;
+      $('btn-submit').textContent = '处理中…';
+      try {
+        if (view === 'register') {
+          const res = await P.apiFetch(apiBase, '/v1/auth/register', { method: 'POST', body: JSON.stringify({ email, code, password, displayName, acceptedTerms: true, clientType: 'web' }) });
+          await afterWebAuthenticated(res);
+        } else if (view === 'reset') {
+          const res = await P.apiFetch(apiBase, '/v1/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, code, newPassword: password }) });
+          view = 'login'; loginMethod = 'password'; $('f-password').value = ''; $('f-confirm').value = ''; $('f-code').value = '';
+          updateFieldHints();
+          syncView();
+          showMsg(res.message || '密码已重置，请使用新密码登录。', 'ok');
+        } else {
+          const res = await P.apiFetch(apiBase, '/v1/auth/login', { method: 'POST', body: JSON.stringify({ identifier: email, credential: loginMethod === 'code' ? code : password, method: loginMethod, clientType: 'web' }) });
+          await afterWebAuthenticated(res);
+        }
+      } catch (e) {
+        showMsg(e.message, 'err');
+      } finally {
+        submitting = false;
+        $('btn-submit').disabled = false;
+        if ($('btn-submit').textContent === '处理中…') $('btn-submit').textContent = origLabel;
+      }
+    };
+
+    $('btn-copy-grant').onclick = async () => {
+      await navigator.clipboard.writeText($('grant-code-display').textContent || '');
+      $('btn-copy-grant').textContent = '已复制 ✓';
+      setTimeout(() => { $('btn-copy-grant').textContent = '复制一次性授权码'; }, 1800);
+    };
+    $('btn-switch-account').onclick = () => {
+      P.clearSession();
+      $('already-signed-in').hidden = true;
+      $('auth-form-wrap').hidden = false;
+    };
+    $('btn-authorize-current').onclick = async () => {
+      $('btn-authorize-current').disabled = true;
+      try { await completeDesktopGrant(); }
+      catch (e) { $('btn-authorize-current').disabled = false; $('already-signed-in').hidden = true; $('auth-form-wrap').hidden = false; showMsg('当前会话已过期，请重新登录：' + e.message, 'err'); }
+    };
+
+    (async () => {
+      if (apiBase) {
+        try {
+          const h = await P.apiFetch(apiBase, '/health');
+          requireCaptcha = h.requireCaptcha !== false;
+          cooldownDefault = Number(h.emailCooldownSeconds) || 60;
+          if (!h.mailConfigured) $('dev-mail-banner').hidden = false;
+        } catch {}
+      }
+      syncView();
+      const { token } = P.getSession();
+      if (token && apiBase) {
+        try {
+          const me = await P.apiFetch(apiBase, '/v1/me', { auth: true });
+          P.saveSession({ email: me.email, displayName: me.displayName });
+          if (isDesktopFlow && codeChallenge) {
+            $('current-user-email').textContent = me.email + '（' + me.planLabel + '）';
+            $('already-signed-in').hidden = false;
+            $('auth-form-wrap').hidden = true;
+          } else {
+            location.href = './account.html';
+          }
+        } catch { P.clearSession(); }
+      }
+    })();
+  })();
+  </script>
+</body>
+</html>

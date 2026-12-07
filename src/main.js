@@ -233,13 +233,19 @@ let ownsInstance = true;
 if (!smokeMode && !uploadSmokeMode && !process.env.DIRECTOR_THEATER_QA_USER_DATA && app.requestSingleInstanceLock) {
   ownsInstance = app.requestSingleInstanceLock();
   if (!ownsInstance) app.quit();
-  else app.on('second-instance', () => {
+  else app.on('second-instance', (_event, argv) => {
+    const deepLink = Array.isArray(argv) ? argv.find(arg => typeof arg === 'string' && arg.startsWith('directortheater://')) : '';
+    if (deepLink) void accountService?.handleAuthCallbackUrl?.(deepLink).catch(() => {});
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show(); mainWindow.focus();
     }
   });
 }
+if (app.isPackaged && typeof app.setAsDefaultProtocolClient === 'function') {
+  try { app.setAsDefaultProtocolClient('directortheater'); } catch {}
+}
+app.on('will-quit', () => { accountService?.dispose?.(); });
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
@@ -4050,11 +4056,31 @@ function installIpc() {
   registerIpcHandle('membership:admin-issue', (_event, input) => membershipService.adminIssueLicense(input));
   registerIpcHandle('membership:admin-save-file', (_event, input) => membershipService.adminSaveLicenseFile(input));
   registerIpcHandle('account:status', () => accountService.status());
+  registerIpcHandle('account:health', () => accountService.getServerHealth());
+  registerIpcHandle('account:captcha', () => accountService.fetchCaptcha());
   registerIpcHandle('account:configure-server', async (_event, url) => { const s = await accountService.configureServer(url); membershipService.invalidateCache(); return s; });
   registerIpcHandle('account:send-code', (_event, input) => accountService.sendCode(input));
   registerIpcHandle('account:register', async (_event, input) => { const s = await accountService.register(input); membershipService.invalidateCache(); return s; });
   registerIpcHandle('account:login', async (_event, input) => { const s = await accountService.login(input); membershipService.invalidateCache(); return s; });
   registerIpcHandle('account:reset-password', async (_event, input) => { const r = await accountService.resetPassword(input); membershipService.invalidateCache(); return r; });
+  registerIpcHandle('account:change-password', (_event, input) => accountService.changePassword(input));
+  registerIpcHandle('account:browser-auth', (_event, input) => accountService.startBrowserAuth({
+    mode: input?.mode || 'login',
+    openExternal: url => shell.openExternal(url),
+    onCompleted: (err, nextStatus) => {
+      membershipService.invalidateCache();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      broadcastWorkspace('account:updated', { ok: !err, status: nextStatus || null, error: err?.message || '' });
+    }
+  }));
+  registerIpcHandle('account:complete-grant', async (_event, input) => { const s = await accountService.exchangeDesktopGrant(input); membershipService.invalidateCache(); return s; });
+  registerIpcHandle('account:open-portal', (_event, input) => accountService.openPortal({ page: input?.page || 'account', openExternal: url => shell.openExternal(url) }));
+  registerIpcHandle('account:purchase-guide', () => accountService.getPurchaseGuide());
+  registerIpcHandle('account:open-purchase', () => accountService.openPurchaseLink({ openExternal: url => shell.openExternal(url) }));
   registerIpcHandle('account:refresh-lease', async () => { const s = await accountService.refreshLease(); membershipService.invalidateCache(); return s; });
   registerIpcHandle('account:redeem', async (_event, code) => { const r = await accountService.redeemCode(code); membershipService.invalidateCache(); return r; });
   registerIpcHandle('account:devices', () => accountService.listDevices());

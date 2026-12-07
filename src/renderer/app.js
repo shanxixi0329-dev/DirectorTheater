@@ -1223,7 +1223,9 @@ const membershipSafeActions = new Set([
   'membership-tab', 'membership-admin-self-activate', 'membership-admin-issue',
   'membership-admin-copy-token', 'membership-admin-save-file', 'membership-admin-open-issuer',
   'membership-issuer-plan', 'membership-issuer-use-self', 'membership-issuer-paste-machine',
-  'account-auth-mode', 'account-fill-local', 'account-save-server', 'account-clear-server', 'account-send-code',
+  'account-auth-mode', 'account-login-method', 'account-refresh-captcha', 'account-toggle-pwd',
+  'account-browser-auth', 'account-complete-grant', 'account-open-portal', 'account-open-purchase', 'account-copy-contact', 'account-change-password',
+  'account-fill-local', 'account-save-server', 'account-clear-server', 'account-send-code',
   'account-register', 'account-login', 'account-reset-password', 'account-redeem', 'account-refresh-lease',
   'account-refresh-devices', 'account-unbind-device', 'account-logout',
   'set-ui-theme', 'toggle-frog', 'ui-toggle-password',
@@ -5216,6 +5218,23 @@ window.addEventListener('beforeunload', event => {
     });
     window.directorApi.onProjectNotice?.(notice => {
       if (notice?.message) showToast(notice.message);
+    });
+    window.directorApi.onAccountUpdated?.(async event => {
+      await refreshMembership();
+      await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
+      if (event?.ok && event?.status?.accountLabel) {
+        if (accountUI?.state) {
+          accountUI.state.notice = `已通过官网完成登录：${event.status.accountLabel}`;
+          accountUI.state.error = '';
+          accountUI.state.awaitingBrowserAuth = false;
+        }
+        showToast(`官网授权登录成功：${event.status.accountLabel}`);
+      } else if (event?.error) {
+        if (accountUI?.state) accountUI.state.error = event.error;
+        showToast(event.error);
+      }
+      render();
+      if (state.membershipModalOpen) renderMembershipModal();
     });
     const runtime = await window.directorApi.runtimeInfo?.();
     window.directorRuntimeInfo = runtime;
