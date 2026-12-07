@@ -1,9 +1,9 @@
 # Director Theater Official Website — Design System (`DESIGN.md`)
 
 ## 1. Visual Direction
-- **Identity**: Warm Editorial Studio Desk（导演台工作纸）, harmonizing directly with the Director Theater Windows desktop client (`workspace-overview.png`) and curtain mark (`mark.png`).
+- **Identity**: Warm paper, pine accent, and the desktop curtain mark. The home page uses the real episode 8 review note and links each workflow preview to its matching step.
 - **Default Theme**: Warm Editorial Daylight (`#F6F5F0` paper canvas, `#FFFFFF` elevated surfaces, `#141916` deep ink text, `#1D543A` pine accent), with instant semantic-token Dark Room mode (`[data-theme="dark"]`, `#101512` canvas, `#7FD1A0` sage-pine accent, `#F3C27A` warm brass highlight).
-- **Information Architecture**: Non-scrolling focused multi-page portal with 3 primary top-level pages (`产品首页` / `功能与演示` / `会员与下载`), segmented in-place workspace views (`#demo`, `#workflow`, `#features`; `#pricing`, `#download`, `#faq`), and unified account/admin/legal surfaces (`auth.html`, `account.html`, `admin.html`, `terms.html`, `privacy.html`).
+- **Information Architecture**: Three public pages (`产品首页` / `功能与演示` / `会员与下载`). Workflow steps support links such as `#workflow/note`. Public links lead to the account service domain once `accountPortalUrl` is configured. Download remains available independently of account service status.
 
 ## 2. Token Architecture (`tokens.css`)
 - **Three layers**: Primitives → Semantics → Component Metrics. Zero hardcoded hex/rgba/durations/radii in `site.css`.

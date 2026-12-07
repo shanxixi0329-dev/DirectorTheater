@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>个人中心 · 导演台剧场官网</title>
   <link rel="icon" href="assets/mark.png" type="image/png">
-  <link rel="stylesheet" href="tokens.css">
-  <link rel="stylesheet" href="site.css">
-  <script src="config.js"></script>
-  <script src="portal-common.js"></script>
-  <script src="site.js"></script>
+  <link rel="stylesheet" href="tokens.css?v=20261207-2">
+  <link rel="stylesheet" href="site.css?v=20261207-2">
+  <script src="config.js?v=20261207-2"></script>
+  <script src="portal-common.js?v=20261207-2"></script>
+  <script src="site.js?v=20261207-2"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -32,6 +32,16 @@
   </header>
 
   <main id="main" class="portal-main">
+    <div class="shell" id="account-service-state">
+      <section class="portal-card portal-stack">
+        <h1 id="account-service-title">在线账号暂未开放</h1>
+        <p class="card-sub" id="account-service-message" role="status">下载 Windows 版后可直接试用 7 天。</p>
+        <div class="inline-row">
+          <a class="btn btn-primary" href="./pricing.html#download">前往 Windows 下载 ↓</a>
+          <a class="btn btn-secondary" id="hosted-account-link" hidden>前往个人中心 →</a>
+        </div>
+      </section>
+    </div>
     <div class="shell acct-grid" id="acct-root" hidden>
       <div id="acct-msg" class="portal-msg" role="status" hidden></div>
 
@@ -77,11 +87,11 @@
             <div class="purchase-head">
               <strong>还没有兑换码？</strong>
               <div class="inline-row">
-                <a class="btn btn-primary btn-sm" id="btn-buy-code" href="./pricing.html">获取兑换码 / 购买会员</a>
+                <a class="btn btn-primary btn-sm" id="btn-buy-code" target="_blank" rel="noopener noreferrer" hidden>获取兑换码 / 购买会员</a>
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-wechat" hidden>复制客服微信</button>
               </div>
             </div>
-            <div id="purchase-guide-note" class="purchase-note">Plus ¥7/月（2台设备）· Pro ¥50/年（3台设备）· 永久会员 ¥99（5台设备）。获取兑换码后直接输入即可秒开通。</div>
+            <div id="purchase-guide-note" class="purchase-note">有兑换码时，可在此处激活会员。</div>
           </div>
         </section>
 
@@ -163,11 +173,22 @@
     const apiBase = P.resolveApiBase();
     const $ = id => document.getElementById(id);
 
-    if (apiBase && !P.getSession().token) {
+    if (!apiBase) {
+      const url = P.accountPageUrl('account.html');
+      if (url) {
+        $('account-service-title').textContent = '前往个人中心';
+        $('account-service-message').textContent = '请在账号服务页面管理会员、兑换码和设备。';
+        $('hosted-account-link').href = url;
+        $('hosted-account-link').hidden = false;
+      }
+      return;
+    }
+    if (!P.getSession().token) {
       location.replace('./auth.html?mode=login');
       return;
     }
-    $('acct-root').hidden = false;
+    $('account-service-title').textContent = '个人中心';
+    $('account-service-message').textContent = '正在同步账号与设备信息…';
 
     function notify(text, kind = '') {
       const el = $('acct-msg');
@@ -197,7 +218,9 @@
         if (g.contactNote) $('purchase-guide-note').textContent = g.contactNote;
         const buyBtn = $('btn-buy-code');
         buyBtn.textContent = g.purchaseLabel || '获取兑换码 / 购买会员';
-        if (g.purchaseUrl) { buyBtn.href = g.purchaseUrl; buyBtn.target = '_blank'; buyBtn.rel = 'noopener noreferrer'; }
+        const purchaseUrl = P.httpsLink(g.purchaseUrl);
+        buyBtn.hidden = !purchaseUrl;
+        if (purchaseUrl) buyBtn.href = purchaseUrl;
         const wxBtn = $('btn-copy-wechat');
         if (g.contactWechat) {
           wxBtn.hidden = false;
@@ -208,7 +231,6 @@
     }
 
     async function loadAll() {
-      if (!apiBase) { notify('尚未配置云端账号服务地址：部署免费后端后在 website/config.js 填入 apiBaseUrl 即可启用个人中心。', 'warn'); return; }
       const [me, devRes] = await Promise.all([api('/v1/me'), api('/v1/devices')]);
       P.saveSession({ email: me.email, displayName: me.displayName });
       $('u-avatar').textContent = (me.displayName || me.email || 'D').trim().slice(0, 1).toUpperCase();
@@ -321,8 +343,11 @@
       location.replace('./auth.html?mode=login');
     };
 
-    loadPurchaseGuide();
-    loadAll().catch(e => notify(e.message, 'err'));
+    loadAll().then(() => {
+      $('account-service-state').hidden = true;
+      $('acct-root').hidden = false;
+      void loadPurchaseGuide();
+    }).catch(() => { $('account-service-message').textContent = '暂时无法同步账号信息，请稍后刷新。'; });
   })();
   </script>
 </body>

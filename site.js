@@ -36,10 +36,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 2. Hydrate Account Button in Header
-  if (window.DTPortal && document.getElementById('nav-auth-btn')) {
-    window.DTPortal.hydrateNavAccountButton('#nav-auth-btn');
-  }
+  const portal = window.DTPortal;
+  portal?.hydrateNavAccountButton();
+  document.querySelectorAll('[data-portal-page]').forEach(link => {
+    const url = portal?.accountPageUrl(link.dataset.portalPage);
+    if (!url) return;
+    link.href = url;
+    if (link.dataset.portalLabel) link.textContent = link.dataset.portalLabel;
+  });
 
   // 3. Generic Segmented Sub-View Controller (supports hash deep-links + keyboard navigation)
   function initTabGroup(containerSelector, buttonSelector, options = {}) {
@@ -49,25 +53,29 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!tabs.length) return null;
     const panels = tabs.map(t => document.getElementById(t.getAttribute('aria-controls')));
 
-    function activate(index, { updateHash = false, focus = false } = {}) {
-      const safeIdx = Math.max(0, Math.min(tabs.length - 1, index));
+    function activate(index, { historyMode, focus = false } = {}) {
       tabs.forEach((tab, i) => {
-        const active = i === safeIdx;
+        const active = i === index;
         tab.setAttribute('aria-selected', String(active));
         tab.tabIndex = active ? 0 : -1;
-        if (panels[i]) panels[i].hidden = !active;
+        const panel = panels[i];
+        if (!panel) return;
+        if (!active && !panel.hidden) panel.querySelectorAll('video').forEach(video => video.pause());
+        panel.hidden = !active;
       });
-      if (focus) tabs[safeIdx].focus();
-      if (updateHash && options.syncHash && tabs[safeIdx].dataset.hash) {
-        const targetHash = '#' + tabs[safeIdx].dataset.hash;
+      if (focus) tabs[index].focus();
+      if (historyMode && options.syncHash && tabs[index].dataset.hash) {
+        const key = tabs[index].dataset.hash;
+        const targetHash = '#' + (options.parentHash ? options.parentHash + '/' + key : key);
         if (location.hash !== targetHash) {
-          history.replaceState(null, '', targetHash);
+          history[historyMode](null, '', targetHash);
+          window.dispatchEvent(new Event('dt-tab-route'));
         }
       }
     }
 
     tabs.forEach((tab, idx) => {
-      tab.addEventListener('click', () => activate(idx, { updateHash: true }));
+      tab.addEventListener('click', () => activate(idx, { historyMode: 'pushState' }));
       tab.addEventListener('keydown', ev => {
         const next = {
           ArrowLeft: (idx + tabs.length - 1) % tabs.length,
@@ -77,25 +85,31 @@ document.addEventListener('DOMContentLoaded', () => {
         }[ev.key];
         if (next === undefined) return;
         ev.preventDefault();
-        activate(next, { updateHash: true, focus: true });
+        activate(next, { historyMode: 'replaceState', focus: true });
       });
     });
 
     function activateByHash() {
       if (!options.syncHash) return false;
-      const clean = location.hash.replace(/^#/, '').trim();
-      if (!clean) return false;
-      const found = tabs.findIndex(t => t.dataset.hash === clean);
+      const [section, step] = location.hash.slice(1).split('/');
+      if (options.parentHash && section !== options.parentHash) return false;
+      const key = options.parentHash ? step : section;
+      if (!key) {
+        activate(0);
+        return true;
+      }
+      const found = tabs.findIndex(t => t.dataset.hash === key);
       if (found >= 0) {
-        activate(found, { updateHash: false });
+        activate(found);
         return true;
       }
       return false;
     }
 
-    if (!activateByHash()) activate(0, { updateHash: false });
+    if (!activateByHash()) activate(0);
     if (options.syncHash) {
       window.addEventListener('hashchange', activateByHash);
+      window.addEventListener('dt-tab-route', activateByHash);
     }
 
     // Allow in-page jump triggers like [data-switch-view="workflow"]
@@ -106,17 +120,78 @@ document.addEventListener('DOMContentLoaded', () => {
           const found = tabs.findIndex(t => t.dataset.hash === target);
           if (found >= 0) {
             ev.preventDefault();
-            activate(found, { updateHash: true });
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            activate(found, { historyMode: 'pushState', focus: true });
+            window.scrollTo({ top: 0 });
           }
         });
       });
     }
-    return { activate };
   }
 
   initTabGroup('[data-view-tabs]', 'button[role="tab"]', { syncHash: true, switchAttr: 'data-switch-view' });
-  initTabGroup('[data-step-tabs]', 'button[role="tab"]', { syncHash: false });
+  initTabGroup('[data-step-tabs]', 'button[role="tab"]', { syncHash: true, parentHash: 'workflow' });
+  window.addEventListener('pagehide', () => document.querySelector('#view-demo video')?.pause());
+
+  const settings = window.DT_SITE_CONFIG || {};
+  const installerLinks = document.querySelectorAll('[data-installer-link]');
+  const accountHub = portal?.accountPageUrl('account.html');
+  const purchaseStatus = document.getElementById('purchase-status');
+
+  function renderDownload(remote) {
+    const candidate = portal?.httpsLink(remote?.downloadUrl);
+    const releaseIndex = 'https://github.com/shanxixi0329-dev/DirectorTheater/releases';
+    const custom = candidate && candidate !== releaseIndex && candidate !== releaseIndex + '/latest';
+    const url = custom ? candidate : settings.downloadUrl;
+    if (url) installerLinks.forEach(link => { link.href = url; });
+    const version = document.getElementById('dl-version');
+    if (version) {
+      const size = document.getElementById('dl-size');
+      const knownInstaller = !custom || candidate === settings.downloadUrl;
+      version.textContent = knownInstaller ? settings.downloadVersion : remote.downloadVersion || '自定义安装包';
+      size.hidden = !knownInstaller || !settings.downloadSizeBytes;
+      if (!size.hidden) size.textContent = (settings.downloadSizeBytes / (1024 * 1024)).toFixed(1) + ' MiB';
+      const hash = (knownInstaller ? settings.downloadSha256 : remote.downloadSha256) || '';
+      document.getElementById('dl-sha-box').hidden = !/^[0-9a-f]{64}$/i.test(hash);
+      document.getElementById('dl-sha-val').textContent = hash;
+      document.getElementById('dl-release-link').href = knownInstaller ? settings.releaseUrl : releaseIndex;
+      if (custom && remote.downloadNotes) document.getElementById('dl-notes').textContent = remote.downloadNotes;
+    }
+    const footer = document.getElementById('footer-sub');
+    if (footer && remote?.icpNumber) footer.textContent = 'DIRECTOR THEATER · ' + remote.icpNumber;
+  }
+
+  function renderPurchase(guide, accountReady) {
+    if (!purchaseStatus) return;
+    const url = accountReady ? portal.httpsLink(guide?.purchaseUrl || settings.purchaseUrl) : '';
+    const contact = guide?.contactWechat || settings.contactWechat || '';
+    purchaseStatus.textContent = accountReady
+      ? (url || contact ? '获取兑换码后，可在个人中心或桌面端激活。' : '已有兑换码可前往个人中心激活。')
+      : '在线开通与兑换暂未开放。下载后可以直接试用 7 天。';
+    const buy = document.getElementById('buy-link');
+    buy.hidden = !url;
+    if (url) {
+      buy.href = url;
+      buy.textContent = guide?.purchaseLabel || settings.purchaseLabel;
+    }
+    const support = document.getElementById('purchase-contact');
+    support.hidden = !contact;
+    if (contact) document.getElementById('purchase-contact-value').textContent = contact;
+    const redeem = document.getElementById('redeem-link');
+    redeem.hidden = !accountReady;
+    if (accountReady) redeem.href = accountHub;
+  }
+
+  renderDownload();
+  renderPurchase();
+  if (accountHub && installerLinks.length) {
+    const accountOrigin = new URL(accountHub).origin;
+    const publicSettings = path => fetch(accountOrigin + path, { credentials: 'omit', signal: AbortSignal.timeout(6000) })
+      .then(res => res.ok ? res.json() : null).catch(() => null);
+    void publicSettings('/v1/public/site-config').then(renderDownload);
+    if (purchaseStatus) {
+      void publicSettings('/v1/public/purchase-guide').then(guide => renderPurchase(guide, Boolean(guide)));
+    }
+  }
 
   // 4. Copy Download Link Button (pricing.html#download)
   const copyBtn = document.getElementById('copy-download');
@@ -130,7 +205,7 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         await navigator.clipboard.writeText(url);
         copyField.hidden = true;
-        copyStatus.textContent = '已复制下载页链接，可发送到电脑浏览器打开。';
+        copyStatus.textContent = '已复制安装包链接，可以发到 Windows 电脑打开。';
       } catch {
         copyField.value = url;
         copyField.hidden = false;
@@ -140,4 +215,14 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+  document.getElementById('copy-contact')?.addEventListener('click', async () => {
+    const value = document.getElementById('purchase-contact-value');
+    const status = document.getElementById('copy-contact-status');
+    try {
+      await navigator.clipboard.writeText(value.textContent);
+      status.textContent = '已复制客服微信';
+    } catch {
+      status.textContent = '请长按或选中微信号复制';
+    }
+  });
 });
