@@ -153,6 +153,7 @@ contextBridge.exposeInMainWorld('directorApi', {
     ipcRenderer.on('projects:notice', listener);
     return () => ipcRenderer.removeListener('projects:notice', listener);
   },
+  listSourceFiles: (projectPath) => ipcRenderer.invoke('source:list', projectPath),
   importSource: (project) => ipcRenderer.invoke('source:import', project),
   openDocumentFile: (project, kind, filePath) => ipcRenderer.invoke('documents:open', { project: documentContext(project), kind, filePath }),
   saveDocumentFile: (project, kind, content, activePath, expectedVersion) => ipcRenderer.invoke('documents:save', { project: documentContext(project), kind, content, activePath, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),

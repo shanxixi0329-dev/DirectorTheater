@@ -29,13 +29,13 @@ function createEpisodeFileIndex({ identifyName, identifyContent, extensions, max
     } catch { /* Unsupported shared drives use metadata checks instead. */ }
     return state;
   }
-  async function entries(directory) {
+  async function entries(directory, fresh) {
     const state = directoryState(directory);
     let stat;
     try { stat = await fs.stat(directory); }
-    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return []; throw error; }
     const signature = `${stat.mtimeMs}:${stat.ctimeMs}:${state.generation}`;
-    if (state.signature === signature && state.files) return state.files;
+    if (!fresh && state.signature === signature && state.files) return state.files;
     if (state.pending) return state.pending;
     const generation = state.generation;
     state.pending = fs.readdir(directory, { withFileTypes: true }).then(items => {
@@ -45,6 +45,9 @@ function createEpisodeFileIndex({ identifyName, identifyContent, extensions, max
       state.files = files;
       state.signature = state.generation === generation ? signature : '';
       return files;
+    }).catch(error => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return [];
+      throw error;
     }).finally(() => { state.pending = null; });
     return state.pending;
   }
@@ -76,27 +79,44 @@ function createEpisodeFileIndex({ identifyName, identifyContent, extensions, max
       return { ...file, episodeNumber: hint.number, episodeDetectedFrom: 'content' };
     } catch { return { ...file, episodeNumber: null, episodeDetectedFrom: '' }; }
   }
-  async function list(directory, { extensions: selectedExtensions = extensions } = {}) {
+  async function describeDocument({ name, path: filePath, episodeNumber, episodeDetectedFrom }, known) {
+    let size = known?.size;
+    let modifiedAt = known?.modifiedAt;
+    if (!Number.isFinite(size) || !modifiedAt) {
+      try {
+        const stat = await fs.stat(filePath);
+        size = stat.size;
+        modifiedAt = stat.mtime.toISOString();
+      } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+        throw error;
+      }
+    }
+    return { name, path: filePath, size, modifiedAt, episodeNumber, episodeDetectedFrom: episodeNumber === null ? '' : episodeDetectedFrom };
+  }
+  async function list(directory, { extensions: selectedExtensions = extensions, fresh = false, knownFiles } = {}) {
     const files = [];
     async function visit(current, depth) {
       if (depth > 64) throw new Error('项目目录层级过深，请整理目录后重试。');
-      const children = await entries(current);
+      const children = await entries(current, fresh);
       for (const child of children) {
         if (child.directory) await visit(child.path, depth + 1);
         else if (selectedExtensions.has(path.extname(child.name).toLowerCase())) files.push(child);
       }
     }
     await visit(directory, 0);
+    const knownByPath = knownFiles && new Map(knownFiles.map(file => [key(file.path), file]));
     let cursor = 0;
     const identified = new Array(files.length);
     await Promise.all(Array.from({ length: Math.min(4, files.length) }, async () => {
       for (;;) {
         const index = cursor++;
         if (index >= files.length) return;
-        identified[index] = await identify(files[index]);
+        const file = await identify(files[index]);
+        identified[index] = knownByPath ? await describeDocument(file, knownByPath.get(key(file.path))) : file;
       }
     }));
-    return identified.sort((a, b) => {
+    return identified.filter(Boolean).sort((a, b) => {
       if (a.episodeNumber !== null && b.episodeNumber !== null && a.episodeNumber !== b.episodeNumber) return a.episodeNumber - b.episodeNumber;
       if (a.episodeNumber !== null && b.episodeNumber === null) return -1;
       if (a.episodeNumber === null && b.episodeNumber !== null) return 1;

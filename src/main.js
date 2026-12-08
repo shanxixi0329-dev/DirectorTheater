@@ -986,7 +986,7 @@ const membershipProtectedChannels = new Set([
   , 'review:act', 'review:choose-folder', 'project-screening:start', 'project-screening:save-rules', 'project-screening:archive'
 ]);
 
-function registeredScreeningProject(projectPath) {
+function registeredProject(projectPath) {
   const project = typeof projectPath === 'string' && store.projects.find(item => normalizedPath(item.projectPath) === normalizedPath(projectPath));
   if (!project?.projectPath) throw new Error('请先在导演台打开这个项目。');
   return project;
@@ -1780,6 +1780,29 @@ async function adoptProjectFolder(projectPath, { scan = true } = {}) {
   return project;
 }
 
+async function listProjectSourceFiles(project) {
+  const directory = documentFolderForKind(project, 'source');
+  const savedFiles = Array.isArray(project.source?.files) ? project.source.files : [];
+  const knownFiles = savedFiles.filter(file => typeof file?.path === 'string' && file.path);
+  episodeFileIndex.seed(directory, knownFiles);
+  // Chapter files can change without a write to project.json.
+  return episodeFileIndex.list(directory, { fresh: true, knownFiles });
+}
+
+async function withLiveSourceFiles(project) {
+  if (!project) return project;
+  try {
+    const files = await listProjectSourceFiles(project);
+    return { ...project, source: { ...project.source, files } };
+  } catch (error) {
+    runtimeSupport.record('project-source-list-error', { projectPath: project.projectPath, message: error.message });
+    broadcastWorkspace('projects:notice', {
+      projectPath: project.projectPath, level: 'warning', message: '暂时无法读取原文目录，已保留上次的文件清单。'
+    });
+    return project;
+  }
+}
+
 async function openProjectFolder(projectPath) {
   const key = normalizedPath(projectPath);
   const registered = store.projects.find(project => normalizedPath(project.projectPath) === key);
@@ -1797,7 +1820,7 @@ async function openProjectFolder(projectPath) {
     });
   }
   if (registered && pending) {
-    return store.projects.includes(registered) ? project : store.projects.find(item => normalizedPath(item.projectPath) === key);
+    return withLiveSourceFiles(store.projects.includes(registered) ? project : store.projects.find(item => normalizedPath(item.projectPath) === key));
   }
   // Reuse the saved index on the first episode click too. Hints are verified
   // against file metadata before being trusted; directory listings stay live.
@@ -1825,7 +1848,7 @@ async function openProjectFolder(projectPath) {
   if (existingIndex >= 0) store.projects[existingIndex] = project;
   else store.projects.push(project);
   if (!registered || registered.id !== project.id) await persistStore();
-  return project;
+  return registered ? withLiveSourceFiles(project) : project;
 }
 
 async function statWithTimeout(targetPath, timeoutMs = 2000) {
@@ -4084,7 +4107,7 @@ function installIpc() {
   registerIpcHandle('quality:apply', (_event,{project,id}) => {assertGenerationIdle();return qualityService.apply(project,id);});
   registerIpcHandle('quality:undo', (_event,{project,id}) => {assertGenerationIdle();return qualityService.undo(project,id);});
   registerIpcHandle('quality:cancel', () => qualityService.cancel());
-  const screeningProjectPath = value => value ? registeredScreeningProject(value).projectPath : undefined;
+  const screeningProjectPath = value => value ? registeredProject(value).projectPath : undefined;
   registerIpcHandle('project-screening:load', (_event, projectPath) => projectScreening.load(screeningProjectPath(projectPath)));
   registerIpcHandle('project-screening:link-component', async (_event, remove) => {
     if (remove === true) return projectScreening.linkComponent('');
@@ -4115,7 +4138,7 @@ function installIpc() {
   registerIpcHandle('project-screening:models', (_event, input) => projectScreening.models(input));
   registerIpcHandle('project-screening:rules', () => projectScreening.getRules());
   registerIpcHandle('project-screening:save-rules', (_event, rules) => projectScreening.saveRules(rules));
-  registerIpcHandle('project-screening:archive', (_event, { id, projectPath }) => projectScreening.archive(id, registeredScreeningProject(projectPath)));
+  registerIpcHandle('project-screening:archive', (_event, { id, projectPath }) => projectScreening.archive(id, registeredProject(projectPath)));
   registerIpcHandle('project-screening:seed', (_event, id) => projectScreening.seed(id));
   registerIpcHandle('review:load', (_event, project) => reviewService.load(project));
   registerIpcHandle('review:act', async (_event, { project, input }) => {
@@ -4366,7 +4389,7 @@ function installIpc() {
     return store.projects[index];
   });
   async function exportMetadataDraft(project) {
-    const registered = registeredScreeningProject(project?.projectPath);
+    const registered = registeredProject(project?.projectPath);
     if (project.id !== registered.id) throw new Error('请先打开项目，再导出本机草稿。');
     const result = await dialog.showSaveDialog(activeWorkspaceWindow(), {
       title: '导出本机项目草稿', defaultPath: sanitizeName(project.title) + '-本机草稿.json',
@@ -4413,6 +4436,7 @@ function installIpc() {
     await persistStore();
     return true;
   });
+  registerIpcHandle('source:list', (_event, projectPath) => listProjectSourceFiles(registeredProject(projectPath)));
   registerIpcHandle('source:import', async (_event, project) => importSource(project));
   registerIpcHandle('documents:open', async (_event, { project, kind, filePath }) => openProjectDocument(project, kind, filePath));
   registerIpcHandle('documents:save', async (_event, { project, kind, content, activePath }) => saveProjectDocument(project, kind, content, activePath));
@@ -4695,7 +4719,7 @@ function installIpc() {
   });
   registerIpcHandle('ai:checks', () => aiCore.VALIDATION_CHECKS.map(({ id, label, scope, severity, desc }) => ({ id, label, scope, severity, desc })));
   registerIpcHandle('ai:tiers', () => Object.values(aiCore.AI_TIERS));
-  registerIpcHandle('ai:usage', (_event, projectPath) => require('./ai-agent-engine').readAiUsageSummary(registeredScreeningProject(projectPath)));
+  registerIpcHandle('ai:usage', (_event, projectPath) => require('./ai-agent-engine').readAiUsageSummary(registeredProject(projectPath)));
   registerIpcHandle('ai:config', (_event, project) => aiCore.normalizeRunnerConfig(project));
   registerIpcHandle('ai:magpie-reasoning-levels', async (_event, { baseUrl, apiKey } = {}) => {
     const runner = aiCore.normalizeRunnerConfig({ aiRunner: { provider: 'magpie', baseUrl, apiKey } });

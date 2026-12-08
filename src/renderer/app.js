@@ -1711,13 +1711,58 @@ function renderHome() {
   </section>`;
 }
 
+function renderSourceFileRows(files, selectedPath, format) {
+  if (!files.length) return `<div class="source-file-empty">原文目录内还没有可读取的 ${documentFormatLabel(format)} 文件。</div>`;
+  return files.map(file => `<button class="source-file ${file.path === selectedPath ? 'current' : ''}" data-action="load-source-file" data-source-path="${escapeHTML(file.path)}" data-source-name="${escapeHTML(file.name)}" title="${escapeHTML(file.path)}"><span class="source-file-name">${escapeHTML(file.name)}</span><small>${file.episodeNumber ? `第 ${file.episodeNumber} 集 · ${file.episodeDetectedFrom === 'content' ? '正文识别' : '文件名识别'}` : (file.modifiedAt ? formatTime(file.modifiedAt) : '原文文件')}</small></button>`).join('');
+}
+
+function applySourceFilter(value) {
+  const query = value.trim().toLocaleLowerCase();
+  document.querySelectorAll('[data-source-name]').forEach(item => {
+    item.hidden = Boolean(query) && !item.dataset.sourceName.toLocaleLowerCase().includes(query);
+  });
+}
+
+let sourceFileRequest;
+async function refreshSourceFiles() {
+  const project = state.project;
+  if (!project || state.view !== 'project' || state.projectSwitchPending) return;
+  const previous = project.source.files;
+  if (sourceFileRequest?.project === project && sourceFileRequest.previous === previous) return;
+  const request = { project, previous };
+  sourceFileRequest = request;
+  try {
+    const files = await window.directorApi.listSourceFiles(project.projectPath);
+    if (state.project !== project || sourceFileRequest !== request || project.source.files !== previous) return;
+    if (JSON.stringify(files) === JSON.stringify(previous)) return;
+    project.source.files = files;
+    const page = document.querySelector('.project-source-page');
+    if (!page) return;
+    const format = documentFormatForKind('source');
+    const visibleFiles = files.filter(file => fileMatchesDocumentFormat(file.path, format));
+    const list = page.querySelector('.source-file-list');
+    const scrollTop = list.scrollTop;
+    list.innerHTML = renderSourceFileRows(visibleFiles, project.activeFiles?.source || '', format);
+    applySourceFilter(page.querySelector('#source-filter').value);
+    list.scrollTop = scrollTop;
+    page.querySelector('.workspace-count').textContent = `${visibleFiles.length} 个文件`;
+    page.querySelector('.source-file-head .badge').textContent = visibleFiles.length;
+  } catch (error) {
+    if (state.project === project && state.view === 'project') reportRendererFailure(error);
+  } finally {
+    if (sourceFileRequest === request) sourceFileRequest = null;
+  }
+}
+
+window.addEventListener('focus', () => { void refreshSourceFiles(); });
+
 function renderProject() {
   const project = state.project;
   const sourceFormat = documentFormatForKind('source');
   const sourceFiles = (project.source.files || []).filter((file) => fileMatchesDocumentFormat(file.path || file.name, sourceFormat));
   const selectedPath = project.activeFiles?.source || '';
   return `<section class="page editor-page project-source-page"><div class="workspace-commandbar"><span class="workspace-stage">00 原文</span><span class="workspace-count">${sourceFiles.length} 个文件</span><span class="workspace-file" title="${escapeHTML(project.activeFiles?.source || project.folders.source)}">${escapeHTML(project.source.name || '选择文件开始阅读')}</span><div><button class="button quiet small" data-action="import-source">导入</button><button class="button quiet small" data-action="rescan-project">刷新</button><button class="button secondary small" data-action="save-document" data-kind="source">保存</button></div></div>
-    <div class="source-workspace"><aside class="source-file-browser"><div class="source-file-head"><span>文件夹内容</span><span class="badge">${sourceFiles.length}</span></div><div class="source-file-filter"><input id="source-filter" placeholder="筛选文件" /></div><div class="source-file-list">${sourceFiles.length ? sourceFiles.map((file) => `<button class="source-file ${file.path === selectedPath ? 'current' : ''}" data-action="load-source-file" data-source-path="${escapeHTML(file.path)}" data-source-name="${escapeHTML(file.name)}" title="${escapeHTML(file.path)}"><span class="source-file-name">${escapeHTML(file.name)}</span><small>${file.episodeNumber ? `第 ${file.episodeNumber} 集 · ${file.episodeDetectedFrom === 'content' ? '正文识别' : '文件名识别'}` : (file.modifiedAt ? formatTime(file.modifiedAt) : '原文文件')}</small></button>`).join('') : `<div class="source-file-empty">原文目录内还没有可读取的 ${documentFormatLabel(sourceFormat)} 文件。</div>`}</div></aside>
+    <div class="source-workspace"><aside class="source-file-browser"><div class="source-file-head"><span>文件夹内容</span><span class="badge">${sourceFiles.length}</span></div><div class="source-file-filter"><input id="source-filter" placeholder="筛选文件" /></div><div class="source-file-list">${renderSourceFileRows(sourceFiles, selectedPath, sourceFormat)}</div></aside>
       <div class="editor-focus source-editor-focus"><div class="editor-toolbar"><p>${escapeHTML(project.source.name || '请选择左侧原文文件')}</p><div><span class="editor-autosave-note">直接编辑 · 保存写回</span><button class="button quiet small" data-action="open-episode-find-replace" data-kind="source">查找替换</button><button class="button quiet small" data-action="open-global-find-replace">全局替换</button></div></div>${highlightedEditor('source.content', project.source.content, '从左侧选择原文文件后，在这里阅读或修改内容。')}</div>
     </div>
   </section>`;
@@ -2641,7 +2686,9 @@ function applyOpenedDocument(kind, document) {
 function appendFolderFile(kind, document) {
   if (kind === 'source') {
     const files = state.project.source.files || [];
-    if (!files.some((file) => file.path === document.path)) files.unshift({ name: document.name, path: document.path, modifiedAt: document.updatedAt });
+    if (!files.some(file => file.path === document.path)) {
+      state.project.source.files = [{ name: document.name, path: document.path, modifiedAt: document.updatedAt }, ...files];
+    }
     return;
   }
   const key = kind === 'outline' ? 'outline' : kind === 'script' ? 'script' : kind === 'shotlist' ? 'storyboard' : 'seedance';
@@ -3418,6 +3465,7 @@ async function switchProject(project, options = {}) {
     state.projectChooserOpen = false;
     state.projectWizard = null;
     render();
+    if (options.openFolder) void refreshSourceFiles();
     return true;
   }
   const token = {};
@@ -4234,10 +4282,7 @@ document.addEventListener('input', (event) => {
     }
   }
   if (target.id === 'source-filter') {
-    const query = target.value.trim().toLocaleLowerCase();
-    document.querySelectorAll('[data-source-name]').forEach((item) => {
-      item.hidden = Boolean(query) && !item.dataset.sourceName.toLocaleLowerCase().includes(query);
-    });
+    applySourceFilter(target.value);
   }
   if (target.matches('[data-bind]') && state.project) {
     if (!event.isComposing) syncBoundInput(target);
@@ -4749,6 +4794,7 @@ async function handleAppClick(event) {
     state.view = nextView === 'editor' ? state.editorView : nextView;
     if (['outline', 'script', 'shotlist', 'storyboard'].includes(state.view)) state.editorView = state.view;
     render();
+    if (state.view === 'project') void refreshSourceFiles();
     if (state.view === 'script' && state.project) queuePageCheck('script');
     if (state.view === 'shotlist' && state.project) queuePageCheck('shotlist');
     if (state.view === 'storyboard' && state.project) queuePageCheck('storyboard');
