@@ -1,6 +1,7 @@
 'use strict';
 window.createReviewUI = function ({ project, view, api, canEdit, render, toast, label, onEpisodeChange }) {
   const sessions = new Map();
+  const shortcuts = window.DirectorShortcuts;
   const aspectRatios = new Map([
     ['9:16', 9 / 16], ['16:9', 16 / 9], ['1:1', 1],
     ['3:4', 3 / 4], ['4:3', 4 / 3], ['4:5', 4 / 5], ['21:9', 21 / 9]
@@ -127,12 +128,12 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
           <label><input id="review-loop" type="checkbox" ${s.loop ? 'checked' : ''} /> 循环</label>
           <label>画面 <select id="review-fit"><option value="contain" ${s.fit === 'contain' ? 'selected' : ''}>完整显示</option><option value="cover" ${s.fit === 'cover' ? 'selected' : ''}>填满（等比裁切）</option></select></label>
           <button class="button quiet small" data-action="review-pip">画中画</button>
-          <span class="hint">空格播放；← → 快进退；↑ ↓ 音量。</span>
+          <span id="review-volume-shortcuts" class="hint" hidden></span>
         </div></details>
       </div>
       <div class="review-timeline"><span id="review-clock">0:00.00 / 0:00.00</span><input id="review-progress" type="range" min="0" max="1" step="0.01" value="0" aria-label="播放进度" /></div>
       <div class="review-decision">
-        <button class="button secondary small" data-action="review-capture" ${disabled}>截图记录</button>
+        <button class="button secondary small" data-action="review-capture" ${disabled}>截图记录 <kbd class="shortcut-key" hidden></kbd></button>
         <button class="button small" data-action="review-pass" ${disabled || (v.openCount ? 'disabled title="先处理未解决意见"' : '')}>审核通过</button>
         <button class="button secondary small" data-action="review-issue" ${disabled}>需修改</button>
         <button class="button quiet small" data-action="review-pending" ${disabled}>设为待审</button>
@@ -224,10 +225,36 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       if(picker===document.getElementById('review-note-shot'))picker.disabled=!canEdit();
     }
   }
+  function refreshShortcutHints() {
+    const controls = {
+      capture: '截图记录', play: '播放 / 暂停', back: '快退 5 秒', forward: '快进 5 秒', prev: '上一视频', next: '下一视频'
+    };
+    for (const [id, name] of Object.entries(controls)) {
+      const button = document.querySelector(`[data-action="review-${id}"]`);
+      if (!button) continue;
+      const key = shortcuts.label(id);
+      button.title = key ? `${name}（${key}）` : name;
+      const hint = button.querySelector('kbd');
+      if (hint) {
+        hint.textContent = key;
+        hint.hidden = !key;
+      }
+    }
+    const volume = document.querySelector('#review-volume-shortcuts');
+    if (volume) {
+      const up = shortcuts.label('volume-up'), down = shortcuts.label('volume-down');
+      volume.textContent = [up && `调高音量 ${up}`, down && `调低音量 ${down}`].filter(Boolean).join(' / ');
+      volume.hidden = !volume.textContent;
+    }
+  }
+
+  window.addEventListener('director-shortcuts-changed', refreshShortcutHints);
+
   function afterRender() {
     load().catch((err) => toast(err.message));
     const s = current(), video = document.querySelector('#review-video');
     if (!s) return;
+    if (video) refreshShortcutHints();
     activeSession = s;
     const projectTools = document.getElementById('review-project-tools');
     if (projectTools) {
@@ -370,6 +397,8 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     else if (['back', 'forward', 'frame', 'frame-back'].includes(name) && video) {
       if (name.startsWith('frame')) video.pause();
       video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + ({ back: -5, forward: 5, frame: 1 / 30, 'frame-back': -1 / 30 }[name])));
+    } else if (['volume-up', 'volume-down'].includes(name) && video) {
+      video.volume = Math.max(0, Math.min(1, video.volume + (name === 'volume-up' ? 0.05 : -0.05)));
     } else if (name === 'mute' && video) video.muted = !video.muted;
     else if (name === 'fullscreen' && video) { if (document.fullscreenElement) await document.exitFullscreen(); else await video.closest('.review-video-stage').requestFullscreen(); }
     else if (name === 'pip' && video) { if (!document.pictureInPictureEnabled) return toast('当前环境不支持画中画。'); if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await video.requestPictureInPicture(); }
@@ -383,6 +412,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       document.querySelector('#review-note-text')?.focus({ preventScroll: true });
     }
     else if (name === 'capture' && video) {
+      if (!canEdit()) return;
       if (video.readyState < 2 || !video.videoWidth) return toast('请等待视频画面加载完成。');
       video.pause(); const canvas = document.createElement('canvas'), scale = Math.min(1, 1920 / video.videoWidth);
       canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
@@ -441,26 +471,22 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     }
   }
   document.addEventListener('keydown', (ev) => {
-    // The handler is capture-phase and scoped to the review page. This runs
-    // before the browser's body scrolling default and before a focused native
-    // video control can move the document. Form fields and buttons retain
-    // their normal keyboard behaviour.
+    // Intercept transport keys before a focused native video control handles them.
+    if (ev.defaultPrevented || view() !== 'review' || document.querySelector('.modal-overlay,.review-image-overlay,dialog[open]')) return;
     const video = document.querySelector('#review-video');
-    if (!video || !document.querySelector('.review-view') || document.querySelector('.modal-overlay,.review-image-overlay,dialog[open]') || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (!video) return;
     const target = ev.target;
-    const isEditable = target instanceof Element && target.closest('input,textarea,select,[contenteditable="true"]');
-    const isButton = target instanceof Element && target.closest('button,summary,[role="button"]');
-    if ((isEditable || isButton) && target !== video) return;
-    if (![' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key)) return;
+    if (target.isContentEditable || target.closest?.('input,textarea,select,#director-assistant-panel')) return;
+    if (target.closest?.('button,summary,[role="button"]') && !ev.ctrlKey && !ev.altKey && !ev.metaKey
+      && (ev.key === ' ' || ev.key === 'Enter' || ev.key.startsWith('Arrow'))) return;
+    const name = shortcuts.actionFor(ev, 'review');
+    if (!name) return;
+    const button = document.querySelector(`[data-action="review-${name}"]`);
+    if (button?.disabled) return;
     ev.preventDefault();
     ev.stopPropagation();
-    if (ev.key === ' ') {
-      if (video.paused) video.play().catch((err) => toast(err.message)); else video.pause();
-    } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
-      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + (ev.key === 'ArrowLeft' ? -5 : 5)));
-    } else {
-      video.volume = Math.max(0, Math.min(1, video.volume + (ev.key === 'ArrowUp' ? 0.05 : -0.05)));
-    }
+    if (ev.repeat && ['capture', 'play', 'prev', 'next'].includes(name)) return;
+    void action(name, button).catch(err => toast(err.message));
   }, true);
   const hasDrafts = () => {
     remember();

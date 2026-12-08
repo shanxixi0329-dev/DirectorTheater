@@ -34,21 +34,33 @@ test('审片截图先读取当前视频帧，仅在更换播放器时释放视�
     load() { this.readyState = 0; this.currentTime = 0; }
   };
   let mounted = false;
+  const listeners = new Map();
   const document = {
-    addEventListener() {}, getElementById: () => null, querySelectorAll: () => [],
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    getElementById: () => null, querySelectorAll: () => [],
     querySelector: selector => mounted && selector === '#review-video' ? video : null,
     createElement: () => canvas
   };
-  const sandbox = { window: {}, document };
+  const sandbox = { window: { addEventListener() {} }, document, navigator: { platform: 'Win32' } };
+  vm.runInNewContext(await fs.readFile(path.join(__dirname, '../src/renderer/keyboard-shortcuts.js'), 'utf8'), sandbox);
   vm.runInNewContext(code, sandbox);
   const project = { projectPath: 'review-fixture', currentEpisode: 1 };
   const review = sandbox.window.createReviewUI({ project: () => project, view: () => 'review',
-    api: { reviewLoad: async () => ({ videos: [], notes: [] }) }, render() {}, toast: assert.fail });
+    api: { reviewLoad: async () => ({ videos: [], notes: [] }) }, canEdit: () => true, render() {}, toast: assert.fail });
   review.afterRender();
   await review.load();
   mounted = true;
   await review.action('capture');
   assert.deepEqual(gotFrame, [3]);
+  const keydown = listeners.get('keydown');
+  const key = { key: '~', code: 'Backquote', shiftKey: true, target: video,
+    getModifierState: () => false, preventDefault() {}, stopPropagation() {} };
+  video.currentTime = 6;
+  keydown({ ...key, isComposing: true });
+  keydown({ ...key, repeat: true });
+  assert.deepEqual(gotFrame, [3]);
+  keydown(key);
+  assert.deepEqual(gotFrame, [3, 6]);
   assert.equal(video.hasSource, true);
   review.releasePlayer();
   assert.equal(video.hasSource, false);

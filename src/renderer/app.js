@@ -2,6 +2,7 @@ const appRoot = document.querySelector('#app');
 const modalRoot = document.querySelector('#modal-root');
 const toast = document.querySelector('#toast');
 const directorEpisodeSlots = window.episodeSlots;
+const keyboardShortcuts = window.DirectorShortcuts;
 const documentSaveQueue = window.DirectorSaveQueue.createSaveQueue();
 const projectSaveQueue = window.DirectorSaveQueue.createSaveQueue();
 const saveIndicatorMarkup = new WeakMap();
@@ -1085,12 +1086,16 @@ function renderSaveState() {
   const syncError = sync?.status === 'error' || sync?.status === 'live-conflict';
   const conflict = syncError && sync.code === 'PROJECT_METADATA_CONFLICT';
   const syncing = sync && ['queued', 'saving'].includes(sync.status);
+  const saveKey = kind ? keyboardShortcuts.label('save-document') : '';
+  const saveAllKey = keyboardShortcuts.label('save-all');
+  const saveHint = [saveKey && `${saveKey} 保存当前文档`, saveAllKey && `${saveAllKey} 保存所有修改`].filter(Boolean).join('。');
+  const pendingKey = saveKey || saveAllKey;
   const text = saving ? '正在保存…' : failed ? '保存失败 · 请重试'
     : sync?.status === 'live-conflict' ? '共享资料冲突 · 本窗修改待核对'
     : conflict ? '共享资料冲突 · 本机草稿已保留' : syncError ? '资料同步失败 · 本机草稿已保留'
-    : dirty ? '未保存 · Ctrl+S' : syncing ? '本机已保存 · 资料同步中'
+    : dirty ? (pendingKey ? `未保存 · ${pendingKey}` : '未保存') : syncing ? '本机已保存 · 资料同步中'
     : kind && !state.project.activeFiles?.[kind] ? '尚未创建文件' : '已保存';
-  return `<span class="workspace-save-status ${saving ? 'saving' : failed || syncError ? 'error' : dirty ? 'unsaved' : 'saved'}" title="${escapeHTML(failed || sync?.error || (dirty ? '当前修改仍在编辑器中，按 Ctrl+S 保存；Ctrl+Shift+S 保存所有修改。' : 'Ctrl+S 保存当前文档；Ctrl+Shift+S 保存所有修改。'))}">${text}</span>${syncError ? '<button class="button quiet small" data-action="retry-project-sync">重试同步</button>' : ''}${conflict ? '<button class="button quiet small" data-action="export-project-draft">导出草稿</button><button class="button quiet small" data-action="reload-shared-project" title="先导出本机草稿，再读取共享资料">读取共享版…</button>' : ''}`;
+  return `<span class="workspace-save-status ${saving ? 'saving' : failed || syncError ? 'error' : dirty ? 'unsaved' : 'saved'}" title="${escapeHTML(failed || sync?.error || saveHint)}">${escapeHTML(text)}</span>${syncError ? '<button class="button quiet small" data-action="retry-project-sync">重试同步</button>' : ''}${conflict ? '<button class="button quiet small" data-action="export-project-draft">导出草稿</button><button class="button quiet small" data-action="reload-shared-project" title="先导出本机草稿，再读取共享资料">读取共享版…</button>' : ''}`;
 }
 
 function updateSaveIndicators() {
@@ -1106,18 +1111,21 @@ function updateSaveIndicators() {
   const sync = state.projectSync.get(projectPathKey(state.project?.projectPath));
   if (label && !state.dirty) label.textContent = sync?.status === 'error' ? '资料同步失败 · 已保留本机草稿'
     : sync && ['queued', 'saving'].includes(sync.status) ? '本机已保存 · 资料同步中' : '已保存';
+  const saveKey = keyboardShortcuts.label('save-document');
   document.querySelectorAll('[data-action="save-document"]').forEach(button => {
     const saving = [...state.savingDocuments.values()].some(item => item.project === state.project && item.kind === button.dataset.kind && Number(item.episode) === Number(state.project?.currentEpisode));
     if (saving || button.dataset.uiDone !== 'true') {
       button.textContent = saving ? '保存中…' : '保存';
     }
     button.setAttribute('aria-busy', String(saving));
-    button.title = '保存当前文档（Ctrl+S）';
+    button.title = saveKey ? `保存当前文档（${saveKey}）` : '保存当前文档';
   });
   document.querySelectorAll('.editor-tab[data-view], .workspace-tab[data-view]').forEach(tab => {
     tab.classList.toggle('has-unsaved-changes', Boolean(state.documentDirty[tab.dataset.view]));
   });
 }
+
+window.addEventListener('director-shortcuts-changed', updateSaveIndicators);
 
 function viewportContextKey() {
   if (!state.project) return '';
@@ -1283,10 +1291,12 @@ function membershipValidityText(member) {
   return member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`);
 }
 
+const settingsTabs = ['account', 'activate', 'preferences', 'shortcuts'];
+
 function renderMembershipModal() {
   const member = state.membership || {};
   const adminAvailable = Boolean(state.membershipAdmin?.available);
-  const allowedTabs = adminAvailable ? ['account', 'activate', 'preferences', 'issuer'] : ['account', 'activate', 'preferences'];
+  const allowedTabs = adminAvailable ? [...settingsTabs, 'issuer'] : settingsTabs;
   const activeTab = allowedTabs.includes(state.membershipTab) ? state.membershipTab : 'account';
   const issuer = state.membershipIssuer || (state.membershipIssuer = { plan: 'lifetime', machineCode: '', memberName: '', months: 1, years: 1, note: '', issued: null });
   const templatesAvailable = member.builtinTemplatesAvailable;
@@ -1307,6 +1317,7 @@ function renderMembershipModal() {
     ['account', '账号与登录', state.account?.authenticated ? '已登录' : ''],
     ['activate', '会员与授权', member.planLabel || ''],
     ['preferences', '界面与偏好', state.uiTheme === 'dark' ? '深色' : state.uiTheme === 'morandi' ? '莫兰迪' : '浅色'],
+    ['shortcuts', '快捷键', ''],
     ...(adminAvailable ? [['issuer', '发证小程序', '管理员']] : [])
   ];
   const sideNav = `<nav class="settings-center-nav" role="tablist" aria-label="账号与设置分区">${navItems.map(([id, label, sub]) => `
@@ -1423,13 +1434,11 @@ function renderMembershipModal() {
       </div>
     </section>` : ''}
   </div>`;
-  const activePane = activeTab === 'issuer'
-    ? issuerView
-    : activeTab === 'preferences'
-      ? preferencesView
-      : activeTab === 'account' && accountUI
-        ? accountUI.render()
-        : activateView;
+  let activePane = activateView;
+  if (activeTab === 'issuer') activePane = issuerView;
+  else if (activeTab === 'preferences') activePane = preferencesView;
+  else if (activeTab === 'shortcuts') activePane = keyboardShortcuts.renderSettings();
+  else if (activeTab === 'account' && accountUI) activePane = accountUI.render();
   const showIdentityBanner = activeTab === 'activate' || activeTab === 'account';
   modalRoot.innerHTML = `<div class="modal-overlay membership-overlay"><div class="modal membership-modal settings-center-modal">
     <div class="modal-head"><div><h2>账号与设置</h2></div><button class="modal-close" data-action="close-membership" aria-label="关闭账号与设置">×</button></div>
@@ -1442,6 +1451,7 @@ function renderMembershipModal() {
     </div>
   </div></div>`;
   if (activeTab === 'account') accountUI?.bindLiveHandlers(modalRoot);
+  if (activeTab === 'shortcuts') keyboardShortcuts.bindSettings(modalRoot);
   const dropzone = modalRoot.querySelector('#membership-dropzone');
   if (dropzone) {
     dropzone.addEventListener('dragover', ev => { ev.preventDefault(); dropzone.classList.add('is-dragover'); });
@@ -4403,9 +4413,21 @@ async function handleAppKeydown(event) {
     rememberSidebarWidth(state.sidebarWidth);
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b' && event.target.matches?.('textarea[data-highlight-layer]') && state.project && membershipCanEdit() && !interfaceIsLocked()) {
+  if (!state.project || interfaceIsLocked()) return;
+  const target = event.target;
+  const inControl = target.isContentEditable || target.closest?.('input,textarea,select,button,summary,[role="button"]');
+  if (inControl && !keyboardShortcuts.worksWhileTyping(event)) return;
+  const action = keyboardShortcuts.actionFor(event, 'document');
+  if (action === 'find-document' && ['outline', 'script', 'shotlist', 'storyboard'].includes(state.view)) {
     event.preventDefault();
-    const editor = event.target;
+    if (!event.repeat) return openDocumentFind(state.view);
+    return;
+  }
+  if (!membershipCanEdit()) return;
+  if (action === 'format-bold' && target.matches?.('textarea[data-highlight-layer]')) {
+    event.preventDefault();
+    if (event.repeat) return;
+    const editor = target;
     const hadSelection = editor.selectionEnd > editor.selectionStart;
     const result = window.EditorFormatting?.toggleBold(editor.value, editor.selectionStart, editor.selectionEnd);
     if (!result) return;
@@ -4419,22 +4441,18 @@ async function handleAppKeydown(event) {
     showToast(result.enabled ? '已加粗并高亮所选文字。' : '已取消加粗高亮。');
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && state.project && !interfaceIsLocked() && ['outline', 'script', 'shotlist', 'storyboard'].includes(state.view)) {
+  if (action === 'save-all') {
     event.preventDefault();
-    return openDocumentFind(state.view);
-  }
-  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's' || !state.project || !membershipCanEdit() || interfaceIsLocked()) return;
-  if (event.shiftKey) {
-    event.preventDefault();
+    if (event.repeat) return;
     await documentSaveQueue.drain();
     for (const kind of dirtyDocumentKinds()) await saveFolderDocument(kind);
     if (state.dirty) await saveProject({ renderAfter: false });
     return showToast(dirtyDocumentKinds().length ? '仍有新修改待保存。' : '所有修改已保存。');
   }
-  const kind = state.view === 'project' ? 'source' : state.view === 'outline' ? 'outline' : state.view === 'script' ? 'script' : state.view === 'shotlist' ? 'shotlist' : state.view === 'storyboard' ? 'storyboard' : null;
-  if (!kind) return;
+  const kind = currentDocumentKind();
+  if (action !== 'save-document' || !kind) return;
   event.preventDefault();
-  await saveFolderDocument(kind);
+  if (!event.repeat) await saveFolderDocument(kind);
 }
 
 document.addEventListener('keydown', (event) => {
@@ -4584,7 +4602,7 @@ async function handleAppClick(event) {
     return;
   }
   if (requestedAction === 'membership-tab') {
-    state.membershipTab = ['account', 'activate', 'preferences', 'issuer'].includes(button.dataset.tab) ? button.dataset.tab : 'account';
+    state.membershipTab = [...settingsTabs, 'issuer'].includes(button.dataset.tab) ? button.dataset.tab : 'account';
     if (state.membershipTab === 'account') {
       void window.directorApi.accountSyncLease?.('panel').catch(() => {});
       await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
