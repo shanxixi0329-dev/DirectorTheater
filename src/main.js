@@ -4023,7 +4023,30 @@ async function chooseWorkflowTemplate(project, key) {
   return { name: path.basename(sourcePath), path: targetPath, importedAt: now() };
 }
 
+let releaseUpdates;
+function showReleaseUpdates(check = false) {
+  const target = workspaceWindows?.get(BrowserWindow.getFocusedWindow()?.webContents)?.win
+    || workspaceWindows?.live().find(({ win }) => win.isVisible())?.win || mainWindow;
+  target?.webContents.send('updates:show', check);
+}
+
 function installIpc() {
+  const canInstall = app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
+    && fsSync.existsSync(path.join(path.dirname(process.execPath), 'Uninstall 导演台剧场.exe'))
+    && !fsSync.existsSync(path.join(process.resourcesPath, 'project-screening'))
+    && !fsSync.existsSync(path.join(__dirname, 'licensing', 'bundled-lifetime.dtlicense'))
+    && !fsSync.existsSync(path.join(__dirname, 'templates'));
+  const { createReleaseUpdates, githubFetch } = require('./release-updates');
+  releaseUpdates = createReleaseUpdates({
+    current: require('../package.json').version, directory: app.getPath('userData'), canInstall,
+    fetch: githubFetch(require('electron').session), shell,
+    publish: state => broadcastWorkspace('updates:state', state),
+    notify: () => showReleaseUpdates()
+  });
+  registerIpcHandle('updates:command', (event, action) => {
+    if (!workspaceWindows?.get(event.sender) || event.senderFrame !== event.sender.mainFrame) throw Error('未知窗口');
+    return releaseUpdates.command(action);
+  });
   registerIpcHandle('workspace:snapshot', (_event, projectPath) => {
     if (store.pendingProjectWrites?.[normalizedPath(projectPath)]) return null;
     const project = store.projects.find(p => normalizedPath(p.projectPath) === normalizedPath(projectPath));
@@ -4782,6 +4805,7 @@ function installApplicationMenu() {
     {
       label: '帮助',
       submenu: [
+        { label: '检查更新…', click: () => showReleaseUpdates(true) },
         { label: '打开项目主页与文档', click: () => { void shell.openExternal('https://github.com/shanxixi0329-dev/DirectorTheater'); } },
         { label: '打开本机数据与诊断日志目录', click: () => { void shell.openPath(app.getPath('userData')); } },
         ...(!app.isPackaged || process.env.DIRECTOR_THEATER_DEBUG === '1' || process.env.DIRECTOR_THEATER_QA_USER_DATA
@@ -4838,6 +4862,7 @@ async function createMainWindow() {
 }
 
 app.on('will-quit', () => {
+  releaseUpdates?.stop();
   clearInterval(accountRefreshTimer);
   accountService.dispose();
   projectSessions.clear();
@@ -4875,6 +4900,11 @@ app.whenReady().then(async () => {
   protocol.handle(reportScheme, projectScreening.loadReportPreview);
   installApplicationMenu();
   await createMainWindow();
+  if (app.isPackaged && !smokeMode && !process.env.DIRECTOR_THEATER_QA_USER_DATA) {
+    const checkUpdates = () => void releaseUpdates.check(true);
+    setTimeout(checkUpdates, 10000).unref();
+    setInterval(checkUpdates, 6 * 60 * 60 * 1000).unref();
+  }
   scheduleAccountRefresh();
   app.on('browser-window-focus', () => scheduleAccountRefresh());
   powerMonitor.on('resume', () => scheduleAccountRefresh(3000));
@@ -4888,5 +4918,12 @@ app.whenReady().then(async () => {
 
 module.exports = { replaceProjectTextFiles, normalizeWorkflowTemplates, classifyRuleDocument, makeFolderMap, missingProjectFolders, assetBatches };
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', async () => {
+  if (process.platform === 'darwin') return;
+  if (releaseUpdates?.scheduled()) {
+    try { await releaseUpdates.installOnExit(); }
+    catch { dialog.showErrorBox('更新未完成', '安装包校验或启动失败，请重新下载。'); }
+  }
+  app.quit();
+});
 

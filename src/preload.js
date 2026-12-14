@@ -19,6 +19,9 @@ const subscribe = (channel, handler) => {
   return () => ipcRenderer.removeListener(channel, listener);
 };
 contextBridge.exposeInMainWorld('directorApi', {
+  updateCommand: action => ipcRenderer.invoke('updates:command', action),
+  onUpdateState: handler => subscribe('updates:state', handler),
+  onUpdateShow: handler => subscribe('updates:show', handler),
   workspaceBootstrap: () => ipcRenderer.invoke('workspace:bootstrap'),
   workspaceOpen: input => ipcRenderer.invoke('workspace:open', input),
   workspaceList: () => ipcRenderer.invoke('workspace:list'),

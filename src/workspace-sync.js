@@ -5,8 +5,27 @@
 // save different episodes without replacing each other's episode records.
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const clone = value => value === undefined ? undefined : structuredClone(value);
+
+// These fields describe the chapter open in this window. Keep them together
+// with activeFiles.source, but still merge the file index and shared metadata.
+const sourceViewFields = ['name', 'path', 'currentPath', 'content', 'updatedAt', 'workspaceVersion'];
+function mergeSourceSelection(base, local, latest) {
+  const shared = source => {
+    const fields = { ...source };
+    for (const field of sourceViewFields) delete fields[field];
+    return fields;
+  };
+  const result = mergeProject(shared(base), shared(local), shared(latest), 'source');
+  for (const field of sourceViewFields) {
+    if (Object.hasOwn(local, field)) result[field] = clone(local[field]);
+  }
+  return result;
+}
+
 function mergeProject(base, local, latest, trail = '') {
-  if (equal(base, local)) return clone(latest);
+  const differentChapters = !trail && local?.source && latest?.source &&
+    (local.source.name !== latest.source.name || local.activeFiles?.source !== latest.activeFiles?.source);
+  if (!differentChapters && equal(base, local)) return clone(latest);
   if (equal(base, latest) || equal(local, latest)) return clone(local);
   if (Array.isArray(base) && Array.isArray(local) && Array.isArray(latest)) {
     const key = ['id', 'number', 'path'].find(field => [...base, ...local, ...latest].every(item =>
@@ -24,6 +43,8 @@ function mergeProject(base, local, latest, trail = '') {
       // Selection and derived display fields belong to the saving window.
       if (!trail && ['currentEpisode', 'targetDuration', 'activeFiles', 'outline', 'script', 'shotlist', 'storyboard'].includes(key)) {
         result[key] = clone(local[key]);
+      } else if (differentChapters && key === 'source') {
+        result.source = mergeSourceSelection(base.source, local.source, latest.source);
       } else if (key === 'updatedAt') result[key] = clone(local[key]);
       else {
         const value = mergeProject(base[key], local[key], latest[key], trail ? trail + '.' + key : key);

@@ -4,16 +4,20 @@
 
 ## 下载哪个文件？
 
-普通安装选带 `Setup` 的 Windows x64 `.exe`。发布页另外提供 SHA-256 校验文件和管理员签发工具。[下载页](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)
+普通安装选带 `Setup` 的 Windows x64 `.exe`。发布页另外提供 SHA-256 校验文件。[下载页](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)
+
+## 如何更新导演台？
+
+V0.1.19 及更早版本需要手动下载一次新版，保存工作并退出后运行安装包。V0.1.20 起默认在启动后及每 6 小时检查一次，也可以用「帮助 → 检查更新」。发现新版本时，选「自动更新」下载并校验安装包，标准安装版可再选「退出时安装」。选「手动更新」会打开 GitHub 发布页。要关闭提醒，请进入「账号与设置 → 软件更新」。
 
 ## 安装时为什么会显示未知发布者？
 
 未签名的本机构建可能触发 Windows SmartScreen 提示。[微软 SmartScreen 说明](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
-从 GitHub 下载时，使用同一发布页提供的 `SHA256SUMS.txt` 核对安装程序。以下命令以 V0.1.19 构建文件名为例，运行时请填入实际下载的文件名。[Windows 安装包下载](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)
+从 GitHub 下载时，使用同一发布页提供的 `SHA256SUMS.txt` 核对安装程序。以下命令以 V0.1.20 构建文件名为例，运行时请填入实际下载的文件名。[Windows 安装包下载](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\DirectorTheater-Setup-0.1.19-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\DirectorTheater-Setup-0.1.20-win-x64.exe'
 ```
 
 ## 从哪里开始？

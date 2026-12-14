@@ -1291,7 +1291,8 @@ function membershipValidityText(member) {
   return member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`);
 }
 
-const settingsTabs = ['account', 'activate', 'preferences', 'shortcuts'];
+const settingsTabs = ['account', 'activate', 'preferences', 'shortcuts', 'updates'];
+const updateUI = window.createUpdateUI({ api: window.directorApi, escapeHTML, showToast });
 
 function renderMembershipModal() {
   const member = state.membership || {};
@@ -1318,6 +1319,7 @@ function renderMembershipModal() {
     ['activate', '会员与授权', member.planLabel || ''],
     ['preferences', '界面与偏好', state.uiTheme === 'dark' ? '深色' : state.uiTheme === 'morandi' ? '莫兰迪' : '浅色'],
     ['shortcuts', '快捷键', ''],
+    ['updates', '软件更新', ''],
     ...(adminAvailable ? [['issuer', '发证小程序', '管理员']] : [])
   ];
   const sideNav = `<nav class="settings-center-nav" role="tablist" aria-label="账号与设置分区">${navItems.map(([id, label, sub]) => `
@@ -1438,6 +1440,7 @@ function renderMembershipModal() {
   if (activeTab === 'issuer') activePane = issuerView;
   else if (activeTab === 'preferences') activePane = preferencesView;
   else if (activeTab === 'shortcuts') activePane = keyboardShortcuts.renderSettings();
+  else if (activeTab === 'updates') activePane = updateUI.settings();
   else if (activeTab === 'account' && accountUI) activePane = accountUI.render();
   const showIdentityBanner = activeTab === 'activate' || activeTab === 'account';
   modalRoot.innerHTML = `<div class="modal-overlay membership-overlay"><div class="modal membership-modal settings-center-modal">
@@ -1626,7 +1629,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.19')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.20')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
