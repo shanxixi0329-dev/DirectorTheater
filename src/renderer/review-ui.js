@@ -160,7 +160,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
         <article class="card review-player-card">
           ${v ? `<div class="review-current-head"><div><h2 title="${e(v.name)}">${e(videoLabel(v))} · ${e(v.name)}</h2><span class="badge ${v.openCount ? 'danger' : v.status === 'passed' ? 'pass' : ''}">${statusLabel(v)}</span></div><label class="review-aspect">画幅 <select id="review-aspect"><option value="auto">原片比例</option>${Array.from(aspectRatios.keys(), ratio => `<option value="${ratio}" ${s.aspect === ratio ? 'selected' : ''}>${ratio}</option>`).join('')}</select></label></div>
           <div class="review-video-stage" aria-label="视频预览">
-            <video id="review-video" data-video-id="${v.id}" src="${e(v.url)}" preload="metadata" playsinline style="object-fit:${s.fit}" aria-label="审片视频"></video>
+            <video id="review-video" tabindex="-1" data-video-id="${v.id}" src="${e(v.url)}" preload="metadata" playsinline style="object-fit:${s.fit}" aria-label="审片视频"></video>
             <button class="button secondary small review-exit-fullscreen" data-action="review-fullscreen">退出全屏</button>
             <div id="review-play-error" hidden>无法解码此视频，可在“更多”中选择“外部播放”。</div>
           </div>${transport}` : '<div class="review-empty"><h2>准备开始审片</h2><p>选择视频文件夹后，在这里播放视频。</p></div>'}
@@ -176,7 +176,10 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
               </div>${d.screenshot ? `<img class="review-draft-image" src="${e(d.screenshot)}" alt="当前意见截图" />` : ''}
               <div class="field"><label for="review-note-text">问题描述</label><textarea id="review-note-text" rows="3" placeholder="哪里有问题，希望如何调整？" ${disabled}>${e(d.text)}</textarea></div>
             </div>
-            <div class="form-actions"><button class="button" data-action="review-save" ${s.busy || !canEdit() ? 'disabled' : ''}>${s.busy ? '保存中…' : '保存意见'}</button><button class="button quiet" data-action="review-clear" ${disabled}>新建一条</button></div>
+            <div class="form-actions">
+              <button class="button" data-action="review-save" ${s.busy || !canEdit() ? 'disabled' : ''}>${s.busy ? '保存中…' : '保存意见'} <kbd class="shortcut-key" aria-hidden="true" hidden></kbd></button>
+              <button class="button quiet" data-action="review-clear" ${disabled}>新建一条</button>
+            </div>
           </div><div class="review-video-notes" ${s.notePane === 'history' ? '' : 'hidden'}>${notesHTML(currentNotes)}</div></aside>` : ''}
       </div>
     </section>`;
@@ -227,7 +230,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
   }
   function refreshShortcutHints() {
     const controls = {
-      capture: '截图记录', play: '播放 / 暂停', back: '快退 5 秒', forward: '快进 5 秒', prev: '上一视频', next: '下一视频'
+      capture: '截图记录', save: '保存意见', play: '播放 / 暂停', back: '快退 5 秒', forward: '快进 5 秒', prev: '上一视频', next: '下一视频'
     };
     for (const [id, name] of Object.entries(controls)) {
       const button = document.querySelector(`[data-action="review-${id}"]`);
@@ -427,13 +430,27 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       s.draft = {}; s.drafts[s.selected] = {}; draw();
     }
     else if (name === 'save') {
-      if (s.busy) return; s.busy = true;
+      if (s.busy || !canEdit()) return;
       const videoId = s.selected, draft = { ...s.draft };
-      s.savePromise = api.reviewAct(p, { ...draft, action: 'note', videoId }).then((db) => {
-        s.db = db; s.drafts[videoId] = {}; if (s.selected === videoId) s.draft = {}; toast('意见已保存。');
-      });
-      try { await s.savePromise; }
-      finally { s.busy = false; s.savePromise = null; draw(); }
+      const returnToPlayer = focusAfterNoteSave(s, videoId);
+      indicateSaving(s, true);
+      try {
+        s.savePromise = api.reviewAct(p, { ...draft, action: 'note', videoId }).then(db => {
+          remember();
+          const live = s.drafts[videoId];
+          const unchanged = ['id', 'text', 'prompt', 'seconds', 'category', 'shotId', 'screenshot']
+            .every(field => String(live?.[field] ?? '') === String(draft[field] ?? ''));
+          s.db = db;
+          if (unchanged) s.drafts[videoId] = {};
+          if (s.selected === videoId && unchanged) s.draft = {};
+          if (current() !== s) return;
+          if (unchanged && s.selected === videoId) updateForm(s);
+          refreshPanels(s);
+          if (unchanged) returnToPlayer();
+          toast(unchanged ? '意见已保存。' : '意见已保存，新修改仍保留在草稿中。');
+        });
+        await s.savePromise;
+      } finally { s.savePromise = null; indicateSaving(s, false); }
     } else if (['pass', 'pending', 'issue'].includes(name)) await save({ action: 'status', videoId: s.selected, status: { pass: 'passed', pending: 'pending', issue: 'issues' }[name] });
     else if (name === 'resolve') await save({ action: 'resolve', id: button.dataset.id, resolved: button.dataset.resolved === 'true' });
     else if (name === 'delete') { if (await window.directorConfirm('删除这条意见？原截图和历史记录会保留。')) await save({ action: 'delete', id: button.dataset.id }); }
@@ -471,23 +488,67 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     }
   }
   document.addEventListener('keydown', (ev) => {
-    // Intercept transport keys before a focused native video control handles them.
+    // Intercept review shortcuts before native controls handle them.
     if (ev.defaultPrevented || view() !== 'review' || document.querySelector('.modal-overlay,.review-image-overlay,dialog[open]')) return;
     const video = document.querySelector('#review-video');
     if (!video) return;
     const target = ev.target;
-    if (target.isContentEditable || target.closest?.('input,textarea,select,#director-assistant-panel')) return;
+    const inField = target.isContentEditable || target.closest?.('input,textarea,select');
+    if (target.closest?.('#director-assistant-panel') || (inField && !shortcuts.worksWhileTyping(ev))) return;
     if (target.closest?.('button,summary,[role="button"]') && !ev.ctrlKey && !ev.altKey && !ev.metaKey
       && (ev.key === ' ' || ev.key === 'Enter' || ev.key.startsWith('Arrow'))) return;
     const name = shortcuts.actionFor(ev, 'review');
-    if (!name) return;
+    if (!name || (inField && name !== 'save')) return;
     const button = document.querySelector(`[data-action="review-${name}"]`);
     if (button?.disabled) return;
+    if (name === 'save' && (!canEdit() || current()?.notePane !== 'write' || button?.closest('[hidden]')
+      || (!button && !target.matches?.('#review-note-text')))) return;
     ev.preventDefault();
     ev.stopPropagation();
-    if (ev.repeat && ['capture', 'play', 'prev', 'next'].includes(name)) return;
+    if (ev.repeat && ['capture', 'save', 'play', 'prev', 'next'].includes(name)) return;
     void action(name, button).catch(err => toast(err.message));
   }, true);
+  function updateForm(s) {
+    if (s !== current() || view() !== 'review') return;
+    const form = document.querySelector('.review-note-form');
+    if (!form || document.querySelector('#review-video')?.dataset.videoId !== s.selected) return draw();
+    selectNotePane(s, s.notePane);
+    const d = s.draft;
+    const text = form.querySelector('#review-note-text');
+    if (text.value !== (d.text || '')) text.value = d.text || '';
+    form.querySelector('#review-note-time').value = d.seconds ?? 0;
+    form.querySelector('#review-note-category').value = d.category || '画面';
+    document.querySelector('.review-pane-switch [data-pane="write"]').textContent = d.id ? '编辑意见' : '记录意见';
+    const img = form.querySelector('.review-draft-image');
+    if (!d.screenshot) img?.remove();
+    else if (img) img.src = d.screenshot;
+    else text.closest('.field').insertAdjacentHTML('beforebegin', `<img class="review-draft-image" src="${e(d.screenshot)}" alt="当前意见截图" />`);
+    form.querySelector('#review-note-shot').value = d.shotId || '';
+    if (d.shotId && !form.querySelector('#review-note-shot').value) void fillShotPicker(s).catch(err => toast(err.message));
+  }
+
+  function indicateSaving(s, busy) {
+    s.busy = busy;
+    if (current() !== s) return;
+    const button = document.querySelector('[data-action="review-save"]');
+    if (button) {
+      button.disabled = busy || !canEdit();
+      button.firstChild.textContent = busy ? '保存中… ' : '保存意见 ';
+    }
+  }
+  function focusAfterNoteSave(s, videoId) {
+    const video = document.querySelector('#review-video');
+    const origin = document.activeElement;
+    if (view() !== 'review' || s !== current() || video?.dataset.videoId !== videoId ||
+        !origin?.closest('.review-note-form')) return () => {};
+    return () => {
+      if (s !== current() || view() !== 'review' || s.selected !== videoId || s.notePane !== 'write' ||
+          document.querySelector('.modal-overlay,.review-image-overlay,dialog[open]')) return;
+      if (document.activeElement !== origin && document.activeElement !== document.body) return;
+      const player = document.querySelector('#review-video');
+      if (player?.dataset.videoId === videoId) player.focus({ preventScroll: true });
+    };
+  }
   const hasDrafts = () => {
     remember();
     return [...sessions.values()].some((s) => Object.values(s.drafts).some((d) => String(d.text || '').trim() || String(d.prompt || '').trim()));
@@ -514,6 +575,10 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     const db = await api.reviewLoad(p);
     if (current() !== s || s.remoteRefreshToken !== token || (Date.parse(db.updatedAt || '') || 0) < (Date.parse(s.db?.updatedAt || '') || 0)) return;
     s.db = db;
+    refreshPanels(s);
+  }
+  function refreshPanels(s) {
+    const db = s.db;
     if (view() === 'review-notes') {
       refreshNoteList(s);
       const template = document.createElement('template'); template.innerHTML = renderNotes();

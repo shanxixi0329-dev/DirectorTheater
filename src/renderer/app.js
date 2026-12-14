@@ -4453,6 +4453,11 @@ async function handleAppKeydown(event) {
     return showToast(dirtyDocumentKinds().length ? '仍有新修改待保存。' : '所有修改已保存。');
   }
   const kind = currentDocumentKind();
+  if (action === 'save-document' && state.view === 'review' && target.matches?.('#review-note-text')) {
+    event.preventDefault();
+    if (!event.repeat) await reviewUI.action('save');
+    return;
+  }
   if (action !== 'save-document' || !kind) return;
   event.preventDefault();
   if (!event.repeat) await saveFolderDocument(kind);

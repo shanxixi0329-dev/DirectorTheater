@@ -6,6 +6,7 @@
   const groups = {
     review: { title: '审片', actions: [
       ['capture', '截图记录', 'Shift+Backquote'],
+      ['save', '保存意见', `${primary}+Enter`],
       ['play', '播放 / 暂停', 'Space'],
       ['back', '快退 5 秒', 'ArrowLeft'],
       ['forward', '快进 5 秒', 'ArrowRight'],
@@ -44,8 +45,12 @@
   }
 
   let bindings = readBindings();
-  const get = (id, overrides = bindings) => Object.hasOwn(overrides, id)
-    ? overrides[id] : actions.find(([action]) => action === id)?.[2];
+  function get(id, overrides = bindings) {
+    if (Object.hasOwn(overrides, id)) return overrides[id];
+    const fallback = actions.find(([action]) => action === id)?.[2];
+    // Keep existing custom bindings when a new default uses the same key.
+    return fallback && Object.values(overrides).includes(fallback) ? null : fallback;
+  }
   function label(id) {
     const binding = get(id);
     if (!binding) return '';
