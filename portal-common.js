@@ -17,7 +17,7 @@ window.DTPortal = (() => {
 
   function resolveApiBase() {
     const portal = accountPortalBase();
-    if (location.hostname.endsWith('.github.io') || location.origin === 'null') return '';
+    if (!['http:', 'https:'].includes(location.protocol) || location.hostname.endsWith('.github.io') || location.origin === 'null') return '';
     if (portal && location.origin !== portal) return '';
     return location.origin;
   }
@@ -110,7 +110,8 @@ window.DTPortal = (() => {
     if (!btn) return;
     const signedIn = Boolean(resolveApiBase() && getSession().token);
     const url = accountPageUrl(signedIn ? 'account.html' : 'auth.html');
-    if (url) btn.href = url;
+    if (!url) return;
+    btn.href = url;
     btn.textContent = signedIn ? '个人中心' : '账号服务';
   }
 
