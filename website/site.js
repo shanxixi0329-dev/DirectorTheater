@@ -160,13 +160,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (footer && remote?.icpNumber) footer.textContent = 'DIRECTOR THEATER · ' + remote.icpNumber;
   }
 
+  const offlineGuide = purchaseStatus?.textContent;
   function renderPurchase(guide, accountReady) {
     if (!purchaseStatus) return;
     const url = accountReady ? portal.httpsLink(guide?.purchaseUrl || settings.purchaseUrl) : '';
     const contact = guide?.contactWechat || settings.contactWechat || '';
     purchaseStatus.textContent = accountReady
       ? (url || contact ? '获取兑换码后，可在个人中心或桌面端激活。' : '已有兑换码可前往个人中心激活。')
-      : '在线开通与兑换暂未开放。下载后可以直接试用 7 天。';
+      : offlineGuide;
     const buy = document.getElementById('buy-link');
     buy.hidden = !url;
     if (url) {

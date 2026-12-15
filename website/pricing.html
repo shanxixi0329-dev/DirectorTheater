@@ -8,9 +8,9 @@
   <link rel="icon" href="assets/mark.png" type="image/png">
   <link rel="stylesheet" href="tokens.css?v=20261207-2">
   <link rel="stylesheet" href="site.css?v=20261207-2">
-  <script src="config.js?v=20261207-2"></script>
-  <script src="portal-common.js?v=20261207-2"></script>
-  <script src="site.js?v=20261207-2"></script>
+  <script src="config.js?v=20261215-21"></script>
+  <script src="portal-common.js?v=20261215-21"></script>
+  <script src="site.js?v=20261215-21"></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">跳到正文</a>
@@ -27,7 +27,7 @@
       </nav>
       <div class="header-actions">
         <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题"></button>
-        <a class="btn btn-ghost btn-sm" id="nav-auth-btn" href="./auth.html">账号服务</a>
+        <a class="btn btn-ghost btn-sm" id="nav-auth-btn" href="https://github.com/shanxixi0329-dev/DirectorTheater/blob/main/docs/activation.md">开通说明</a>
       </div>
     </div>
   </header>
@@ -63,9 +63,9 @@
             <div class="plan-top"><span class="plan-name">Plus 会员</span></div>
             <div class="plan-price">¥7 <small>/ 月</small></div>
             <ul class="plan-list">
-              <li>最多绑定 2 台桌面设备</li>
-              <li>解锁全部内置生产提示词</li>
-              <li>14 天签名离线宽限租约</li>
+              <li>按月开通编辑权限</li>
+              <li>本机激活，可离线编辑</li>
+              <li>到期后可联系管理员续费</li>
             </ul>
           </article>
 
@@ -73,9 +73,9 @@
             <div class="plan-top"><span class="plan-name">Pro 会员</span></div>
             <div class="plan-price">¥50 <small>/ 年</small></div>
             <ul class="plan-list">
-              <li>最多绑定 3 台桌面设备</li>
-              <li>解锁全部内置生产提示词</li>
-              <li>14 天签名离线宽限租约</li>
+              <li>按年开通编辑权限</li>
+              <li>本机激活，可离线编辑</li>
+              <li>到期后可联系管理员续费</li>
             </ul>
           </article>
 
@@ -83,16 +83,16 @@
             <div class="plan-top"><span class="plan-name">永久会员</span></div>
             <div class="plan-price">¥99 <small>/ 一次买断</small></div>
             <ul class="plan-list">
-              <li>最多绑定 5 台桌面设备</li>
-              <li>永久开放编辑与内置提示词</li>
-              <li>无需续费，多机自由换绑</li>
+              <li>一次开通，长期有效</li>
+              <li>本机激活，可离线编辑</li>
+              <li>换电脑请联系管理员重新签发</li>
             </ul>
           </article>
         </div>
 
         <div class="guide-bar">
           <div>
-            <p id="purchase-status">在线开通与兑换暂未开放。下载后可以直接试用 7 天。</p>
+            <p id="purchase-status">打开桌面端「会员与授权」，复制电脑识别码私发给管理员。收到激活码后，复制并点「从剪贴板一键粘贴并激活」，或拖入授权文件。</p>
             <div class="inline-row purchase-contact" id="purchase-contact" hidden>
               <span>客服微信 <code id="purchase-contact-value"></code></span>
               <button type="button" class="btn btn-ghost btn-sm" id="copy-contact">复制</button>
@@ -111,9 +111,9 @@
       <section class="subpanel" id="view-download" role="tabpanel" aria-labelledby="vtab-download" hidden>
         <div class="download-grid">
           <article class="download-card">
-            <p class="download-meta"><span id="dl-version">V0.1.21</span><span>Windows x64</span><span id="dl-size">98.15 MiB</span></p>
+            <p class="download-meta"><span id="dl-version">V0.1.21</span><span>Windows x64</span><span id="dl-size">98.1 MiB</span></p>
             <h2>下载 Windows 桌面客户端</h2>
-            <p id="dl-notes">支持 Windows 10 / 11 64 位。旧版用户请先手动安装一次，之后可在导演台内接收更新提醒。</p>
+            <p id="dl-notes">支持 Windows 10 / 11 64 位。V0.1.20 可在「帮助 → 检查更新」升级。V0.1.19 及更早版本请保存工作并退出后手动安装。</p>
             <div class="inline-row">
               <a class="btn btn-primary" id="download-link" data-installer-link href="https://github.com/shanxixi0329-dev/DirectorTheater/releases/download/v0.1.21/DirectorTheater-Setup-0.1.21-win-x64.exe"><span aria-hidden="true">↓</span> 下载安装包</a>
               <button type="button" class="btn btn-secondary" id="copy-download" hidden>复制链接到电脑</button>
@@ -160,7 +160,7 @@
             </details>
             <details>
               <summary>换电脑后，怎么继续原来的项目？</summary>
-              <p>在新电脑上安装应用，再复制完整项目文件夹或打开原来的共享目录。</p>
+              <p>在新电脑上安装应用，再复制完整项目文件夹或打开原来的共享目录。授权与电脑绑定，请用新电脑的识别码联系管理员重新签发。</p>
             </details>
             <details>
               <summary>一定要配置 AI 服务才能使用吗？</summary>
@@ -172,7 +172,7 @@
             </details>
             <details>
               <summary>7 天试用到期后怎么继续编辑？</summary>
-              <p>到期后仍可阅读项目。已有 <code>.dtlicense</code> 授权文件可在「账号与设置」中导入。</p>
+              <p>到期后仍可阅读项目。进入「会员与授权」，将识别码私发给管理员。用收到的激活码或 <code>.dtlicense</code> 文件开通后，核对有效期和「可编辑」状态。</p>
             </details>
             <details>
               <summary>安装包为什么会显示未知发布者？</summary>
@@ -193,7 +193,7 @@
       <nav class="footer-nav" aria-label="页脚链接">
         <a href="./index.html">产品首页</a>
         <a href="./workflow.html">功能与演示</a>
-        <a href="./auth.html" data-portal-page="account.html" data-portal-label="个人中心">账号服务</a>
+        <a href="https://github.com/shanxixi0329-dev/DirectorTheater/blob/main/docs/activation.md" data-portal-page="account.html" data-portal-label="个人中心">开通说明</a>
         <a href="./terms.html">用户协议</a>
         <a href="./privacy.html">隐私政策</a>
       </nav>
