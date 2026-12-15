@@ -30,10 +30,18 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     })).catch(fallback);
   }
   // Avoid cloning asset catalogues, AI settings and document bodies across IPC.
-  const ref = p => ({ projectPath:p.projectPath, title:p.title, currentEpisode:p.currentEpisode });
+  function reviewVerificationEnabled() {
+    try { return JSON.parse(localStorage.getItem('director-workspace-preferences') || '{}').verifyReviewVersions === true; }
+    catch { return false; }
+  }
+  const ref = p => ({
+    projectPath:p.projectPath, title:p.title, currentEpisode:p.currentEpisode,
+    verifyReviewVersions:reviewVerificationEnabled()
+  });
   const context = (p, episode) => window.DirectorEpisodeReadContext?.(p, episode) || { ...ref(p), currentEpisode: episode };
   const revision = s => s.db?.updatedAt || '';
   const shortcuts = window.DirectorShortcuts;
+  const pointerControls = new WeakSet();
   const aspectRatios = new Map([
     ['9:16', 9 / 16], ['16:9', 16 / 9], ['1:1', 1],
     ['3:4', 3 / 4], ['4:3', 4 / 3], ['4:5', 4 / 5], ['21:9', 21 / 9]
@@ -405,6 +413,14 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       };
       video.addEventListener('pointerdown', focusVideo, { capture: true });
       video.addEventListener('click', focusVideo);
+      const playerCard = video.closest('.review-player-card');
+      playerCard.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        const target = event.target.closest('label')?.control || event.target;
+        const control = target.closest('button,summary,select,input[type="range"],input[type="checkbox"]');
+        if (control) pointerControls.add(control);
+      });
+      playerCard.addEventListener('focusout', event => pointerControls.delete(event.target));
       const bind = (id, event, fn) => document.querySelector(`#${id}`)?.addEventListener(event, fn);
       bind('review-progress', 'input', (ev) => { video.currentTime = Number(ev.target.value); update(); });
       bind('review-speed', 'change', (ev) => { video.playbackRate = Number(ev.target.value); });
@@ -416,7 +432,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
         try {
           const key = ev.target.value === '' ? null : Number(ev.target.value);
           if (key != null && await onEpisodeChange?.(key) === false) { ev.target.value = String(selected()?.episode ?? ''); return; }
-          const db = await api.reviewAct(ref(project()), { action: 'assign', expectedRevision: revision(s), videoId: video.dataset.videoId, episode: ev.target.value });
+          const db = await api.reviewAct(ref(project()), { action: 'assign', verifyReviewVersions: reviewVerificationEnabled(), expectedRevision: revision(s), videoId: video.dataset.videoId, episode: ev.target.value });
           if (db.updatedAt >= revision(s)) s.db = db;
           if (current() === s) refreshPanels(s);
         }
@@ -488,12 +504,13 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       const label = button?.textContent;
       if (button) {
         button.disabled = true;
-        button.textContent = input.action === 'scan' ? '核验中…' : '保存中…';
+        button.textContent = input.action === 'scan' ? (reviewVerificationEnabled() ? '核验中…' : '刷新中…') : '保存中…';
       }
       let db;
       try {
         db = await api.reviewAct(ref(p), input.action === 'status'
-          ? { ...input, expectedRevision: revision(s) } : input);
+          ? { ...input, verifyReviewVersions: reviewVerificationEnabled(), expectedRevision: revision(s) }
+          : { ...input, verifyReviewVersions: reviewVerificationEnabled() });
       } finally {
         busy.delete(target);
         if (button?.isConnected) { button.disabled = false; button.textContent = label; }
@@ -518,7 +535,10 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
       if (s.scanning || s.writing?.has('scan')) return;
       s.scanning = true;
       const original = button?.textContent;
-      if (button) { button.disabled = true; button.textContent = '选择并核验中…'; }
+      if (button) {
+        button.disabled = true;
+        button.textContent = reviewVerificationEnabled() ? '选择并核验中…' : '正在读取文件夹…';
+      }
       let result;
       try { result = await api.reviewChooseFolder(ref(p)); }
       finally {
@@ -678,7 +698,9 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     if (ev.defaultPrevented || view() !== 'review' || document.querySelector('.modal-overlay,.review-image-overlay,dialog[open]')) return;
     const video = document.querySelector('#review-video');
     if (!video) return;
-    const target = ev.target;
+    const fromPointerControl = pointerControls.has(ev.target);
+    if (fromPointerControl && ev.target.matches('select:open')) return;
+    const target = fromPointerControl ? video : ev.target;
     const inField = target.isContentEditable || target.closest?.('input,textarea,select');
     if (target.closest?.('#director-assistant-panel') || (inField && !shortcuts.worksWhileTyping(ev))) return;
     if (target.closest?.('button,summary,[role="button"]') && !ev.ctrlKey && !ev.altKey && !ev.metaKey
@@ -692,6 +714,7 @@ window.createReviewUI = function ({ project, view, api, canEdit, render, toast, 
     ev.preventDefault();
     ev.stopPropagation();
     if (ev.repeat && ['capture', 'save', 'play', 'prev', 'next'].includes(name)) return;
+    if (fromPointerControl) video.focus({ preventScroll: true });
     void action(name, button).catch(err => toast(err.message));
   }, true);
   function updateForm(s) {

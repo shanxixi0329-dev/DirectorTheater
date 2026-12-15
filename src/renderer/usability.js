@@ -6,6 +6,11 @@ const optionalWorkspaceViews = new Set(['shot-studio', 'quality-center']);
 function readWorkspacePreferences() {
   try { return JSON.parse(localStorage.getItem('director-workspace-preferences') || '{}'); } catch { return {}; }
 }
+function writeWorkspacePreferences(patch) {
+  const preferences = { ...readWorkspacePreferences(), ...patch };
+  localStorage.setItem('director-workspace-preferences', JSON.stringify(preferences));
+  return preferences;
+}
 
 function localCheckPolicy() {
   return window.DirectorLocalChecks.normalize(state.project?.localCheckSettings);
@@ -50,7 +55,8 @@ function renderUsabilityDialog(dialog) {
       ['reduced', '精简反馈', '仅保留柔和色彩过渡'],
       ['off', '关闭动效', '静态零动画，低功耗']
     ];
-    modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal action-dialog"><div class="modal-head"><h2>工作台界面</h2><button class="modal-close" data-action="close-action-dialog">×</button></div><p class="hint">不常用的工具放在“更多工具”，需要时随时打开。</p><label class="check-setting-row"><input type="checkbox" id="pin-optional-tools" ${readWorkspacePreferences().pinOptionalTools ? 'checked' : ''}><span><strong>常驻显示镜头工作台、检查与优化</strong><small>本地检查始终保留在编辑页面。</small></span></label><div class="ui-motion-setting"><div class="ui-motion-setting-head"><strong>界面动效与微交互</strong><small>${motionStatus.systemReduced ? '检测到系统减弱动画，完整档将自动降为精简' : '切页、复制、保存与校验反馈实时生效'}</small></div><div class="ui-motion-picker" role="group" aria-label="界面动效等级">${motionChoices.map(([id, title, note]) => `<button type="button" class="ui-motion-option ${motionLevel === id ? 'active' : ''}" data-action="ux-motion-level" data-motion-level="${id}" aria-pressed="${motionLevel === id}"><strong>${title}</strong><small>${note}</small></button>`).join('')}</div></div><div class="form-actions"><button class="button" data-action="ux-workspace-save">保存界面设置</button></div></div></div>`;
+    const preferences = readWorkspacePreferences();
+    modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal action-dialog"><div class="modal-head"><h2>工作台界面</h2><button class="modal-close" data-action="close-action-dialog">×</button></div><p class="hint">不常用的工具放在“更多工具”，需要时随时打开。</p><label class="check-setting-row"><input type="checkbox" id="pin-optional-tools" ${preferences.pinOptionalTools ? 'checked' : ''}><span><strong>常驻显示镜头工作台、检查与优化</strong><small>本地检查始终保留在编辑页面。</small></span></label><label class="check-setting-row"><input type="checkbox" id="verify-review-versions" ${preferences.verifyReviewVersions === true ? 'checked' : ''}><span><strong>刷新审片时核对视频版本</strong><small>默认关闭。开启后计算内容指纹，同名换片会自动退回待审。</small></span></label><div class="ui-motion-setting"><div class="ui-motion-setting-head"><strong>界面动效与微交互</strong><small>${motionStatus.systemReduced ? '检测到系统减弱动画，完整档将自动降为精简' : '切页、复制、保存与校验反馈实时生效'}</small></div><div class="ui-motion-picker" role="group" aria-label="界面动效等级">${motionChoices.map(([id, title, note]) => `<button type="button" class="ui-motion-option ${motionLevel === id ? 'active' : ''}" data-action="ux-motion-level" data-motion-level="${id}" aria-pressed="${motionLevel === id}"><strong>${title}</strong><small>${note}</small></button>`).join('')}</div></div><div class="form-actions"><button class="button" data-action="ux-workspace-save">保存界面设置</button></div></div></div>`;
     return true;
   }
   return false;
@@ -164,7 +170,12 @@ async function handleUsabilityAction(action, button = null) {
     const label = active === 'off' ? '已关闭界面动效。' : active === 'reduced' ? '已切换为精简反馈。' : '已切换为完整动效。';
     showToast(label);
   } else if (action === 'ux-workspace-save') {
-    localStorage.setItem('director-workspace-preferences', JSON.stringify({ pinOptionalTools: Boolean(document.querySelector('#pin-optional-tools')?.checked) }));
+    const pin = document.querySelector('#pin-optional-tools');
+    const verify = document.querySelector('#verify-review-versions');
+    writeWorkspacePreferences({
+      ...(pin ? { pinOptionalTools: Boolean(pin.checked) } : {}),
+      ...(verify ? { verifyReviewVersions: Boolean(verify.checked) } : {})
+    });
     if (state.membershipModalOpen) {
       render();
       showToast('界面偏好已保存。');

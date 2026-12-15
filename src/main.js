@@ -4251,9 +4251,13 @@ function installIpc() {
   registerIpcHandle('project-screening:save-rules', (_event, rules) => projectScreening.saveRules(rules));
   registerIpcHandle('project-screening:archive', (_event, { id, projectPath }) => projectScreening.archive(id, registeredProject(projectPath)));
   registerIpcHandle('project-screening:seed', (_event, id) => projectScreening.seed(id));
-  registerIpcHandle('review:load', (_event, project) => reviewService.load(project));
+  registerIpcHandle('review:load', (_event, project) => reviewService.load(project, {
+    verifyReviewVersions: project.verifyReviewVersions === true
+  }));
   registerIpcHandle('review:frames', async (_event, { project, videoId, seconds }) => {
-    const video = await reviewService.currentVideo(project, videoId);
+    const video = await reviewService.currentVideo(project, videoId, {
+      verifyReviewVersions: project.verifyReviewVersions === true
+    });
     return mediaProbe.frameWindow(video.path, probeBinary(), seconds).catch(() => ({ times: [], fps: null }));
   });
   registerIpcHandle('review:shots', (_event, project) => reviewShots(project, project.currentEpisode));
@@ -4261,10 +4265,14 @@ function installIpc() {
   registerIpcHandle('review:choose-folder', async (_event, project) => {
     const choice = await dialog.showOpenDialog(activeWorkspaceWindow(), { title: '选择审片视频文件夹', properties: ['openDirectory'] });
     if (choice.canceled) return null;
-    return reviewWriter.act(project, { action: 'scan', folder: choice.filePaths[0] });
+    return reviewWriter.act(project, {
+      action: 'scan', folder: choice.filePaths[0], verifyReviewVersions: project.verifyReviewVersions === true
+    });
   });
   registerIpcHandle('review:export', async (_event, project, options) => {
-    const result = await reviewService.exportReport(project, options);
+    const result = await reviewService.exportReport(project, {
+      ...options, verifyReviewVersions: project.verifyReviewVersions === true
+    });
     if (result.directory) await shell.openPath(result.directory); return result;
   });
   registerIpcHandle('review:open-folder', async (_event, project) => {
@@ -4272,7 +4280,9 @@ function installIpc() {
     return shell.openPath(directory);
   });
   registerIpcHandle('review:external', async (_event, { project, videoId }) => {
-    const video = await reviewService.currentVideo(project, videoId);
+    const video = await reviewService.currentVideo(project, videoId, {
+      verifyReviewVersions: project.verifyReviewVersions === true
+    });
     return shell.openPath(video.path);
   });
   registerIpcHandle('membership:status', () => membershipService.status());

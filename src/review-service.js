@@ -54,10 +54,7 @@ function createReviewService() {
         const db = JSON.parse(await fs.readFile(path.join(root, '审片记录.json'), 'utf8'));
         if (!Array.isArray(db.videos) || !Array.isArray(db.notes)) throw Error('记录格式不正确');
         for (const video of db.videos) {
-          if (!video.missing && !video.contentHash && video.status === 'passed') {
-            video.legacyStatus = video.status;
-            video.status = 'pending';
-          }
+          if (!video.missing && !video.contentHash && video.status === 'passed') video.legacyStatus = video.status;
         }
         return { ...db, storageRoot: root };
       } catch (e) {
@@ -89,12 +86,12 @@ function createReviewService() {
     } });
     if (await fs.readFile(dest, 'utf8') !== content) throw Error('审片记录保存后校验失败，请刷新并重试。');
   }
-  function present(project, db) {
+  function present(project, db, { verifyReviewVersions = false } = {}) {
     const root = db.storageRoot || rootOf(project);
     const notes = db.notes.filter(n => !n.deleted), counts = new Map();
     for (const n of notes) counts.set(n.videoId, (counts.get(n.videoId) || 0) + (n.resolved ? 0 : 1));
     return { ...db, root, videos: db.videos.map((v) => ({ ...v, url: v.missing ? '' : pathToFileURL(v.path).href,
-      unverified: !v.contentHash || Boolean(v.unverified),
+      unverified: verifyReviewVersions && (!v.contentHash || Boolean(v.unverified)),
       needsRevision: v.status === 'issues' && !counts.has(v.id), openCount: counts.get(v.id) || 0 })),
     notes: notes.map((n) => ({
       ...n,
@@ -104,19 +101,21 @@ function createReviewService() {
         : ''
     })) };
   }
-  async function load(project, { episode, verify = false } = {}) {
+  async function load(project, { episode, verify = false, verifyReviewVersions = false } = {}) {
     const db = await read(project);
-    await forEachLimited(db.videos, verify ? 2 : 8, async v => {
-      if (v.missing || v.status !== 'passed' || (episode != null && Number(v.episode) !== Number(episode))) return;
-      try { await verifyVersion(v, verify); }
-      catch {
-        v.status = 'pending'; v.unverified = true;
-        (db.warnings ||= []).push(`${v.name} 已变化或无法读取，请刷新并复核。`);
-      }
-    });
-    return present(project, db);
+    if (verifyReviewVersions) {
+      await forEachLimited(db.videos, verify ? 2 : 8, async v => {
+        if (v.missing || v.status !== 'passed' || (episode != null && Number(v.episode) !== Number(episode))) return;
+        try { await verifyVersion(v, verify); delete v.unverified; }
+        catch {
+          v.status = 'pending'; v.unverified = true;
+          (db.warnings ||= []).push(`${v.name} 已变化、尚未核验或无法读取，请刷新并复核。`);
+        }
+      });
+    }
+    return present(project, db, { verifyReviewVersions });
   }
-  async function scan(project, db, folder) {
+  async function scan(project, db, folder, verifyReviewVersions = false) {
     if (!folder || !path.isAbsolute(folder)) throw Error('请选择视频文件夹。');
     const directory = path.resolve(folder), found = [], warnings = [];
     const info = await fs.stat(directory); if (!info.isDirectory()) throw Error('请选择视频文件夹。');
@@ -137,7 +136,7 @@ function createReviewService() {
     await visit(directory);
     // A partial scan cannot establish a unique rename or safely retire a missing file.
     if (warnings.length) throw Error(warnings.join('\n'));
-    db.videos = await reconcile(db, found, warnings);
+    db.videos = await reconcile(db, found, warnings, { verify: verifyReviewVersions });
     db.folder = directory;
     db.warnings = warnings.length <= 3 ? warnings : [...warnings.slice(0, 2), `共 ${warnings.length} 条版本提醒，请对照审片意见中的历史版本。`];
   }
@@ -160,7 +159,10 @@ function createReviewService() {
     } else if (input.action === 'status') {
       if (!video || !['pending', 'passed', 'issues'].includes(input.status)) throw Error('审核状态不正确。');
       if (input.status === 'passed' && db.notes.some((n) => !n.deleted && n.videoId === video.id && !n.resolved)) throw Error('还有未解决的意见。请先逐条确认已解决，再审核通过。');
-      if (input.status === 'passed') Object.assign(video, await verifyVersion(video, false));
+      if (input.status === 'passed' && input.verifyReviewVersions === true) {
+        Object.assign(video, await verifyVersion(video, false));
+        delete video.unverified;
+      }
       video.status = input.status; video.reviewedAt = stamp();
     } else if (input.action === 'note') {
       if (!video) throw Error('请先选择视频。');
@@ -172,7 +174,7 @@ function createReviewService() {
         if (existing) {
           if (existing.deleted || existing.operationId !== operationId || existing.videoId !== video.id || existing.text !== text || existing.prompt !== prompt)
             throw Error('这条意见已有更新，请刷新后核对。');
-          return { ...present(project, db), savedNoteId: existing.id };
+          return { ...present(project, db, { verifyReviewVersions: input.verifyReviewVersions === true }), savedNoteId: existing.id };
         }
       }
       const current = input.id ? db.notes.find((n) => n.id === input.id && !n.deleted && n.videoId === video.id) : null;
@@ -210,14 +212,14 @@ function createReviewService() {
       if (linked && !note.resolved && !note.deleted) linked.status = 'issues';
     } else throw Error('未知审片操作。');
     await write(project, db);
-    return { ...present(project, db), savedNoteId };
+    return { ...present(project, db, { verifyReviewVersions: input.verifyReviewVersions === true }), savedNoteId };
   }
   async function act(project, input) {
     // Never hold the project writer lock while traversing or hashing a folder.
     let scanned;
     if (input.action === 'scan') {
       scanned = await read(project);
-      await scan(project, scanned, input.folder || scanned.folder);
+      await scan(project, scanned, input.folder || scanned.folder, input.verifyReviewVersions === true);
     }
     // Always key serial queue by canonical preferred root so legacy-folder migration never splits the queue.
     const key = preferredRootOf(project).toLowerCase(), prior = queues.get(key) || Promise.resolve();
@@ -246,13 +248,20 @@ function createReviewService() {
       const hasOpen = byVideo.get(video.id)?.some(note => !note.resolved);
       if (scope === 'issues' && !hasOpen && video.status !== 'issues') continue;
       if (scope === 'passed' && (video.status !== 'passed' || hasOpen)) continue;
-      if (!video.missing && (video.contentHash || video.legacyStatus)) {
-        try { await verifyVersion(video); }
-        catch {
-          warnings.push(`${video.name} 的内容无法核实，请刷新后复核。`);
+      if (!video.missing && options.verifyReviewVersions === true) {
+        if (!video.contentHash) {
+          warnings.push(`${video.name} 尚未核验，请刷新后复核。`);
           if (scope === 'passed') continue;
           if (video.status === 'passed') video.status = 'pending';
           video.unverified = true;
+        } else {
+          try { await verifyVersion(video); delete video.unverified; }
+          catch {
+            warnings.push(`${video.name} 的内容无法核实，请刷新后复核。`);
+            if (scope === 'passed') continue;
+            if (video.status === 'passed') video.status = 'pending';
+            video.unverified = true;
+          }
         }
       }
       videos.push(video);
@@ -290,7 +299,7 @@ function createReviewService() {
           }
         }
         const version = video.contentHash || '旧版未核验';
-        const state = status + (video.missing ? ' · 历史版本' : video.unverified ? ' · 待核验' : '');
+        const state = status + (video.missing ? ' · 历史版本' : options.verifyReviewVersions === true && video.unverified ? ' · 待核验' : '');
         rows.push([label, video.relative || video.name, state, note ? timeLabel(note.seconds) : '', (note?.shotLabel?'【镜头 '+note.shotLabel+'】\n':'')+(note?.text || summary), note?.prompt || '', image, note ? (note.resolved ? '已解决' : '待解决') : '', note?.createdAt || video.reviewedAt || '', version]);
         cards.push(() => `<article><h2>${esc(label)} · ${esc(video.relative || video.name)}</h2><p>${esc(state)} · 版本 ${esc(version.slice(0, 12))}${note ? ` · ${timeLabel(note.seconds)} · ${note.resolved ? '已解决' : '待解决'}` : ''}</p>${image ? `<img loading="lazy" src="${embedded ? images.get(image) : esc(image)}" alt="视频截图"/>` : note?.screenshot ? '<p>（原截图文件缺失）</p>' : ''}<h3>问题描述</h3><pre>${esc((note?.shotLabel?'【镜头 '+note.shotLabel+'】\n':'')+(note?.text || summary || '无'))}</pre>${note?.prompt ? `<h3>提示词修改意见</h3><pre>${esc(note.prompt)}</pre>` : ''}</article>`);
       }
@@ -305,10 +314,10 @@ function createReviewService() {
     await fs.writeFile(path.join(directory, '审片意见.html'), `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${esc(project.title)} 审片意见 · ${scopeLabel}</title><style>body{font:16px/1.6 system-ui;background:#f4f5f7;color:#19212b;max-width:1100px;margin:32px auto;padding:0 20px}article{background:white;border:1px solid #ddd;border-radius:12px;padding:24px;margin:20px 0}img{max-width:100%;max-height:460px}pre{white-space:pre-wrap;font:inherit}h2{font-size:20px}@media print{article{break-inside:avoid}}</style><h1>${esc(project.title)} · 审片意见 · ${scopeLabel}</h1><p>导出时间：${esc(stamp())} · ${videos.length} 个视频 · ${rows.length - 1} 条记录 · ${options.includeHistory === true && scope !== 'passed' ? '包含历史版本' : '仅当前视频'}</p><p>${screenshotSummary} · ${embedded ? '截图已内嵌' : '请连同截图文件夹一起交接'}</p>${cards.map(render => render()).join('')}</html>`, 'utf8');
     return { directory, count: rows.length - 1, videoCount: videos.length, scope, scopeLabel, empty: false, warnings, embedded, screenshotSummary };
   }
-  async function currentVideo(project, id) {
+  async function currentVideo(project, id, { verifyReviewVersions = false } = {}) {
     const video = (await read(project)).videos.find(v => v.id === id && !v.missing);
     if (!video) throw Error('视频已换版或不存在，请刷新列表。');
-    if (video.contentHash) await verifyVersion(video, false);
+    if (verifyReviewVersions && video.contentHash) await verifyVersion(video, false);
     return video;
   }
   return { load, act, exportReport, rootOf, currentVideo, read };

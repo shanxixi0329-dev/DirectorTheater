@@ -12,7 +12,8 @@ function createDirectorService({loadDocuments,readDocument=file=>fs.readFile(fil
   function assetsFor(db,p){const out=db.assets.map(a=>({...a}));for(const a of p.assets||[]){if(!a.id||!['role','scene','prop','voice'].includes(a.category)||out.some(x=>x.id===a.id))continue;out.push({id:a.id,name:a.standardName||a.name||path.basename(a.path||'素材'),type:a.category,aliases:[],consistency:'',image:/\.(png|jpe?g|webp|gif|bmp)$/i.test(a.path||'')?a.path:'',origin:'项目素材'});}return out;}
   async function imageUrl(file){if(!file)return '';if(!/\.(png|jpe?g|webp|gif|bmp)$/i.test(file))return '';try{if(!(await fs.stat(file)).isFile())return '';}catch{return '';}return pathToFileURL(file).href;}
   async function snapshot(p,verifyReview=false){
-    const episode=String(p.currentEpisode),[db,docs,review]=await Promise.all([database(p),loadDocuments(p,p.currentEpisode),loadReview(p,{episode:p.currentEpisode,verify:verifyReview})]),files={};
+    const verifyReviewVersions=p.verifyReviewVersions===true;
+    const episode=String(p.currentEpisode),[db,docs,review]=await Promise.all([database(p),loadDocuments(p,p.currentEpisode),loadReview(p,{episode:p.currentEpisode,verify:verifyReview&&verifyReviewVersions,verifyReviewVersions})]),files={};
     for(const kind of ['source','outline','script','shotlist','storyboard']){
       const descriptor=kind==='source'?{path:p.activeFiles?.source||p.source?.currentPath||p.source?.path,name:p.source?.name}:docs[kind];
       if(!descriptor?.path){files[kind]=null;continue;}

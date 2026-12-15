@@ -66,6 +66,58 @@ test('审片截图先读取当前视频帧，仅在更换播放器时释放视�
   assert.equal(video.hasSource, false);
 });
 
+test('鼠标操作审片控件后快捷键交还播放器，展开的倍速菜单和 Tab 焦点保留原生按键', async () => {
+  const page = {}, card = {};
+  const player = { addEventListener(type, listener) { card[type] = listener; } };
+  const layout = { dataset: {}, style: { setProperty() {} }, querySelector: () => ({ addEventListener() {} }) };
+  let focused = false;
+  const video = {
+    dataset: { videoId: 'clip' }, duration: 60, currentTime: 10, paused: true,
+    closest: selector => ({ '.review-player-card': player, '.review-layout': layout })[selector] || null,
+    addEventListener() {}, focus() { focused = true; }, play() { this.paused = false; }
+  };
+  const document = {
+    addEventListener(type, listener) { page[type] = listener; },
+    querySelector: selector => selector === '#review-video' ? video : null,
+    getElementById: () => null, querySelectorAll: () => []
+  };
+  const sandbox = { window: { addEventListener() {} }, document, navigator: { platform: 'Win32' } };
+  for (const file of ['keyboard-shortcuts.js', 'review-ui.js']) {
+    vm.runInNewContext(await fs.readFile(path.join(__dirname, '../src/renderer', file), 'utf8'), sandbox);
+  }
+  const review = sandbox.window.createReviewUI({
+    project: () => ({ projectPath: 'review-fixture' }), view: () => 'review',
+    api: { reviewLoad: async () => ({ videos: [], notes: [] }) }, render() {}, toast: assert.fail
+  });
+  review.afterRender();
+  const press = (target, key) => {
+    let handled = false;
+    page.keydown({ target, key, getModifierState: () => false, preventDefault() { handled = true; }, stopPropagation() {} });
+    return handled;
+  };
+  for (const tag of ['select', 'input', 'button']) {
+    const control = {
+      open: tag === 'select',
+      closest(selector) { return selector.includes(tag) ? this : null; },
+      matches(selector) { return selector === 'select:open' && this.open; }
+    };
+    const key = tag === 'input' ? ' ' : 'ArrowRight';
+    assert.equal(press(control, key), false);
+    card.pointerdown({ target: control, button: 0 });
+    if (control.open) {
+      assert.equal(press(control, key), false);
+      control.open = false;
+    }
+    focused = false;
+    assert.equal(press(control, key), true, tag);
+    assert.ok(focused);
+    card.focusout({ target: control });
+    assert.equal(press(control, key), false);
+  }
+  assert.equal(video.currentTime, 20);
+  assert.equal(video.paused, false);
+});
+
 function makePng(r, g, b, width = 2, height = 2) {
   const signature = Buffer.from('89504e470d0a1a0a', 'hex');
   const chunk = (name, payload) => {

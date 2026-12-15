@@ -44,26 +44,39 @@ function groupBy(items, key) {
   return result;
 }
 
-async function reconcile(db, files, warnings) {
+async function reconcile(db, files, warnings, { verify = true } = {}) {
   const previous = db.videos.filter(v => !v.missing);
   const paths = new Map(previous.map(v => [fileKey(v.path), v]));
+  const retained = new Set();
+  if (!verify) {
+    const current = files.map(file => {
+      const prior = paths.get(fileKey(file.path));
+      if (prior) retained.add(prior.id);
+      const item = { id: randomUUID(), status: 'pending', ...prior, ...file, missing: false };
+      if (prior?.episode != null || prior?.assigned) item.episode = prior.episode;
+      return item;
+    });
+    const history = db.videos.filter(v => !retained.has(v.id)).map(v => ({ ...v, missing: true }));
+    return [...current, ...history].sort((a, b) => (a.episode ?? Infinity) - (b.episode ?? Infinity)
+      || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
+  }
   const oldHashes = groupBy(previous.filter(v => v.contentHash), v => v.contentHash);
   await forEachLimited(files, 3, async file => {
     const prior = paths.get(fileKey(file.path));
     Object.assign(file, await fingerprint(file.path, prior));
   });
   const newHashes = groupBy(files, file => file.contentHash);
-  const retained = new Set();
   const current = files.map(file => {
     const samePath = paths.get(fileKey(file.path));
     const matches = oldHashes.get(file.contentHash) || [];
-    let prior;
+    let prior, legacyUnverified = false;
     if (samePath?.contentHash === file.contentHash) prior = samePath;
     else if (matches.length === 1 && newHashes.get(file.contentHash).length === 1) prior = matches[0];
     else if (matches.length) warnings.push(`${file.name} 有多份相同内容，未自动关联，请对照历史意见复核。`);
     else if (samePath && !samePath.contentHash) {
       // Keep legacy opinions accessible, but never certify what an old approval referred to.
       prior = samePath;
+      legacyUnverified = true;
       warnings.push(`${file.name} 的旧记录没有内容指纹，已保留意见，请重新核验。`);
     }
     if (prior) retained.add(prior.id);
@@ -73,6 +86,10 @@ async function reconcile(db, files, warnings) {
       item.replaces = samePath.id;
       if (samePath.assigned) { item.episode = samePath.episode; item.assigned = true; }
       warnings.push(`${file.name} 已换片，请重新审核。原版意见和截图保留在历史记录中。`);
+    }
+    if (prior?.contentHash === file.contentHash) delete item.unverified;
+    if (legacyUnverified) {
+      item.status = 'pending'; item.unverified = true;
     }
     return item;
   });

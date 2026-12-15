@@ -1361,6 +1361,7 @@ function renderMembershipModal() {
     </button>`).join('')}</nav>`;
   const motionStatus = window.DirectorUIMotion?.status?.() || { preference: 'full', systemReduced: false };
   const motionLevel = motionStatus.preference || 'full';
+  const workspacePreferences = readWorkspacePreferences();
   const motionChoices = [
     ['full', '完整动效', '完整状态过渡与反馈'],
     ['reduced', '精简反馈', '仅保留核心状态变化'],
@@ -1390,8 +1391,15 @@ function renderMembershipModal() {
     <section class="settings-pref-card">
       <div class="settings-pref-head"><strong>侧边栏常用工具</strong><small>项目内的剧本规范与检查项请在左侧「项目规则」中单独配置</small></div>
       <label class="check-setting-row">
-        <input type="checkbox" id="pin-optional-tools" ${readWorkspacePreferences().pinOptionalTools ? 'checked' : ''} />
+        <input type="checkbox" id="pin-optional-tools" ${workspacePreferences.pinOptionalTools ? 'checked' : ''} />
         <span><strong>常驻显示镜头工作台、检查与优化</strong><small>不勾选时收纳在侧边栏「更多工具」内，需要时随时展开。</small></span>
+      </label>
+    </section>
+    <section class="settings-pref-card">
+      <div class="settings-pref-head"><strong>审片版本核验</strong><small>默认关闭；关闭时刷新只更新视频列表，不计算文件内容指纹</small></div>
+      <label class="check-setting-row">
+        <input type="checkbox" id="verify-review-versions" ${workspacePreferences.verifyReviewVersions === true ? 'checked' : ''} />
+        <span><strong>刷新审片时核对视频版本</strong><small>开启后会计算 SHA-256。同名换片会自动退回待审，旧意见和截图保留为历史版本；视频多或位于网盘时刷新会变慢。</small></span>
       </label>
       <div class="form-actions"><button type="button" class="button small" data-action="ux-workspace-save">保存偏好设置</button></div>
     </section>

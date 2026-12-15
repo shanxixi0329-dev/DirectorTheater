@@ -16,18 +16,47 @@ const production = require('../src/production');
 async function fixture(t) {
   const projectPath = await fs.mkdtemp(path.join(os.tmpdir(), 'review-delivery-'));
   t.after(() => fs.rm(projectPath, { recursive: true, force: true, maxRetries: 5 }));
-  const p = { projectPath, currentEpisode: 17, episodes: [{ number: 17 }], title: '测试' };
+  const p = { projectPath, currentEpisode: 17, episodes: [{ number: 17 }], title: '测试', verifyReviewVersions: true };
   const folder = path.join(projectPath, '样片'), file = path.join(folder, '第17集.mp4');
   await fs.mkdir(folder);
   // Versioning and locking depend only on bytes. No decoder or external service is required.
   await fs.writeFile(file, 'AAAA');
-  const review = createReviewService(), scan = () => review.act(p, { action: 'scan', folder });
+  const review = createReviewService(), scan = (verifyReviewVersions = true) => review.act(p, { action: 'scan', folder, verifyReviewVersions });
   const videoId = (await scan()).videos[0].id;
-  const act = input => review.act(p, { videoId, ...input });
+  const act = input => review.act(p, { videoId, verifyReviewVersions: true, ...input });
   const director = createDirectorService({ loadDocuments: async () => ({}), loadReview: review.load });
   const confirm = async () => director.save(p, { action: 'stage', stage: 'review', revision: (await director.snapshot(p)).revision });
   return { p, folder, file, review, scan, videoId, act, confirm, director };
 }
+
+test('审片版本核验默认关闭，刷新只更新列表且不沿用内容变化判定', async t => {
+  const projectPath = await fs.mkdtemp(path.join(os.tmpdir(), 'review-default-'));
+  t.after(() => fs.rm(projectPath, { recursive: true, force: true, maxRetries: 5 }));
+  const p = { projectPath, currentEpisode: 17, episodes: [{ number: 17 }], title: '测试' };
+  const folder = path.join(projectPath, '样片'), file = path.join(folder, '第17集.mp4');
+  await fs.mkdir(folder);
+  await fs.writeFile(file, 'AAAA');
+  const review = createReviewService();
+  const first = await review.act(p, { action: 'scan', folder });
+  const videoId = first.videos[0].id;
+  assert.equal(first.videos[0].contentHash, undefined);
+  assert.equal(first.videos[0].unverified, false);
+  await review.act(p, { action: 'status', videoId, status: 'passed' });
+  const { mtime, atime } = await fs.stat(file);
+  await fs.writeFile(file, 'BBBB');
+  await fs.utimes(file, atime, mtime);
+  const refreshed = await review.act(p, { action: 'scan', folder });
+  assert.equal(refreshed.videos[0].id, videoId);
+  assert.equal(refreshed.videos[0].status, 'passed');
+  assert.equal(refreshed.videos[0].unverified, false);
+  assert.equal(refreshed.warnings.length, 0);
+  const checked = await review.act(p, { action: 'scan', folder, verifyReviewVersions: true });
+  assert.equal(checked.videos[0].id, videoId);
+  assert.equal(checked.videos[0].status, 'pending');
+  assert.equal(checked.videos[0].unverified, true);
+  assert.ok(checked.videos[0].contentHash);
+  assert.ok(checked.warnings.length);
+});
 
 test('同大小换片不继承审核结论，未刷新也不能确认交付或导出通过报告', async t => {
   const f = await fixture(t);
@@ -38,7 +67,7 @@ test('同大小换片不继承审核结论，未刷新也不能确认交付或�
   await fs.utimes(f.file, atime, mtime);
   await assert.rejects(f.act({ action: 'status', status: 'passed' }), /变化/);
   await assert.rejects(f.confirm(), /复核/);
-  assert.equal((await f.review.exportReport(f.p, { scope: 'passed' })).videoCount, 0);
+  assert.equal((await f.review.exportReport(f.p, { scope: 'passed', verifyReviewVersions: true })).videoCount, 0);
   const db = await f.scan(), fresh = db.videos.find(v => !v.missing);
   assert.equal(fresh.status, 'pending');
   assert.notEqual(fresh.id, f.videoId);
@@ -48,7 +77,7 @@ test('同大小换片不继承审核结论，未刷新也不能确认交付或�
   const stage = snapshot => snapshot.stages.find(s => s.id === 'review').status;
   assert.equal(stage(await f.director.snapshot(f.p)), 'stale');
   assert.equal(stage(await f.confirm()), 'confirmed');
-  assert.equal((await f.review.exportReport(f.p, { scope: 'passed', includeHistory: true })).videoCount, 1);
+  assert.equal((await f.review.exportReport(f.p, { scope: 'passed', includeHistory: true, verifyReviewVersions: true })).videoCount, 1);
 });
 
 test('改名只重绑唯一匹配，出现相同内容的多个候选时保留历史意见', async t => {
