@@ -7,7 +7,9 @@ const crypto = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 const { writeFileAtomically } = require('./atomic-fs');
 
-const releases = 'https://github.com/shanxixi0329-dev/DirectorTheater/releases';
+const repository = 'shanxixi0329-dev/DirectorTheater';
+const releases = `https://github.com/${repository}/releases`;
+const apiUrl = `https://api.github.com/repos/${repository}/releases/latest`;
 const manifestUrl = releases + '/latest/download/SHA256SUMS.txt';
 const maxBytes = 512 * 1024 * 1024;
 const stable = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
@@ -21,6 +23,24 @@ function parseRelease(text) {
   return { hash: hash.toLowerCase(), name, version };
 }
 
+function parseApiRelease(text) {
+  const data = JSON.parse(text);
+  const tag = data?.tag_name;
+  if (data?.draft !== false || data.prerelease !== false || typeof tag !== 'string' ||
+      !tag.startsWith('v') || !stable.test(tag.slice(1)) || !Array.isArray(data.assets)) {
+    throw Error('Invalid release metadata');
+  }
+  const version = tag.slice(1);
+  const name = `DirectorTheater-Setup-${version}-win-x64.exe`;
+  const matches = data.assets.filter(asset => asset?.name === name);
+  const asset = matches[0];
+  if (matches.length !== 1 || asset.state !== 'uploaded' ||
+      asset.browser_download_url !== `${releases}/download/${tag}/${name}` ||
+      !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maxBytes ||
+      !/^sha256:[a-f\d]{64}$/i.test(asset.digest)) throw Error('Invalid release metadata');
+  return { version, name, hash: asset.digest.slice(7).toLowerCase() };
+}
+
 function newer(version, current) {
   if (!stable.test(version) || !stable.test(current)) return false;
   const local = current.split('.').map(Number);
@@ -32,8 +52,8 @@ function newer(version, current) {
 
 function githubUrl(value) {
   const target = new URL(value);
-  return target.protocol === 'https:' && !target.port &&
-    ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname);
+  return target.href === apiUrl || (target.protocol === 'https:' && !target.port && !target.username && !target.password &&
+    ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname));
 }
 
 // Electron may leave Response.url empty. Enforce the host list on every
@@ -51,10 +71,11 @@ async function connect(fetch, url, signal) {
     const timer = setTimeout(() => connection.abort(), 30000);
     try {
       return await fetch(url, {
+        ...(url === apiUrl ? { redirect: 'error', headers: { Accept: 'application/vnd.github+json' } } : {}),
         signal: AbortSignal.any([signal, connection.signal]), credentials: 'omit', cache: 'no-store'
       });
     } catch (error) {
-      if (attempt || signal.aborted) throw error;
+      if (url === apiUrl || attempt || signal.aborted) throw error;
     } finally { clearTimeout(timer); }
   }
 }
@@ -62,9 +83,13 @@ async function connect(fetch, url, signal) {
 async function* readAsset(fetch, url, signal, limit, progress) {
   const response = await connect(fetch, url, signal);
   const size = Number(response.headers.get('content-length'));
-  if (response.status !== 200 || !githubUrl(response.url || url) || size > limit) {
+  const finalUrl = response.url || url;
+  const trusted = url === apiUrl ? finalUrl === apiUrl : finalUrl !== apiUrl && githubUrl(finalUrl);
+  if (response.status !== 200 || !trusted || size > limit) {
     await response.body?.cancel();
-    throw Error('Unexpected GitHub response');
+    const limited = response.status === 429 || (response.status === 403 &&
+      (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')));
+    throw Object.assign(Error('Unexpected GitHub response'), { status: response.status, limited });
   }
   let received = 0;
   for await (const chunk of response.body) {
@@ -74,6 +99,27 @@ async function* readAsset(fetch, url, signal, limit, progress) {
     yield chunk;
   }
   if (!received || (progress && size && size !== received)) throw Error('Incomplete asset');
+}
+
+async function readRelease(fetch, url, signal) {
+  const chunks = [];
+  const limit = url === apiUrl ? 256 * 1024 : 65536;
+  for await (const chunk of readAsset(fetch, url, signal, limit)) chunks.push(chunk);
+  const text = Buffer.concat(chunks).toString('utf8');
+  return url === apiUrl ? parseApiRelease(text) : parseRelease(text);
+}
+
+function checkFailure(error, signal) {
+  if (signal.aborted || error.name === 'TimeoutError' || /TIMED_OUT/i.test(error.message)) return '请求超时';
+  if (error.limited) return '请求次数受限';
+  if (error.status === 404) return '未找到发布文件';
+  if (error.status >= 400) return `返回 HTTP ${error.status}`;
+  if (error instanceof SyntaxError || /Invalid release|Oversize asset|Incomplete asset|Unexpected GitHub response/.test(error.message)) {
+    return '返回的版本信息无效';
+  }
+  if (/ERR_NAME_NOT_RESOLVED/.test(error.message)) return '域名解析失败';
+  if (/ERR_CERT_|ERR_SSL_/.test(error.message)) return '安全连接失败';
+  return '连接失败';
 }
 
 async function verify(file, expected) {
@@ -95,19 +141,27 @@ function createReleaseUpdates({ current, directory, canInstall, fetch, publish, 
 
   async function check(background = false) {
     if (busy() || state.phase === 'ready' || (background && !state.automatic)) return;
-    set({ phase: 'checking', latest: '', error: '' });
+    set({ phase: 'checking', checkSource: 'api', latest: '', error: '' });
+    const primary = AbortSignal.timeout(7000);
     try {
-      const chunks = [];
-      for await (const chunk of readAsset(fetch, manifestUrl, AbortSignal.timeout(20000), 65536)) chunks.push(chunk);
-      release = parseRelease(Buffer.concat(chunks).toString('utf8'));
-      const available = newer(release.version, current);
-      set({ phase: available ? 'available' : 'current', latest: release.version, checked: Date.now() });
-      if (background && state.automatic && available && notified !== release.version) {
-        notified = release.version;
-        notify();
+      release = await readRelease(fetch, apiUrl, primary);
+    } catch (apiError) {
+      const reason = checkFailure(apiError, primary);
+      set({ checkSource: 'manifest' });
+      const fallback = AbortSignal.timeout(20000);
+      try {
+        release = await readRelease(fetch, manifestUrl, fallback);
+      } catch (manifestError) {
+        const detail = checkFailure(manifestError, fallback);
+        set({ phase: 'error', error: `GitHub API ${reason}，备用版本清单${detail}。请稍后重试，或点击「手动更新」。` });
+        return;
       }
-    } catch {
-      set({ phase: 'error', error: '无法读取 GitHub 版本信息，请稍后重试或手动更新。' });
+    }
+    const available = newer(release.version, current);
+    set({ phase: available ? 'available' : 'current', latest: release.version, checked: Date.now() });
+    if (background && state.automatic && available && notified !== release.version) {
+      notified = release.version;
+      notify();
     }
   }
 

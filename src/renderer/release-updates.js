@@ -16,7 +16,7 @@ window.createUpdateUI = ({ api, escapeHTML, showToast }) => {
     const { current, latest, phase, received, size, checked, automatic, error, canInstall } = state;
     if (!current) return '<p>正在读取版本信息…</p>';
     const title = {
-      idle: '软件更新', checking: '正在检查更新…', current: '已是最新版本',
+      idle: '软件更新', checking: state.checkSource === 'manifest' ? '正在读取备用版本清单…' : '正在检查更新…', current: '已是最新版本',
       available: '发现新版本 V' + latest, downloading: '正在下载 V' + latest,
       verifying: '正在校验安装包…', ready: 'V' + latest + ' 安装包已就绪',
       scheduled: '将在退出后打开安装向导', error: '检查更新失败'
