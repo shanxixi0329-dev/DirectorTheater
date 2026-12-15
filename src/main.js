@@ -5,6 +5,12 @@ const { createLocalSecrets } = require('./local-secrets');
 const productionService = require('./production').createService();
 const executionJournal = require('./execution-journal').createJournal();
 const mediaProbe = require('./media-probe');
+function probeBinary() {
+  return [
+    path.join(process.resourcesPath, 'media-tools', 'ffprobe.exe'),
+    path.join(__dirname, '..', 'media-tools', 'ffprobe.exe')
+  ].find(candidate => fsSync.existsSync(candidate)) || 'ffprobe';
+}
 const archiveLibrary = require('./asset-archive-library').createArchiveLibrary({
   userData: () => app.getPath('userData'), writeAtomic: writeFileAtomically
 });
@@ -103,6 +109,7 @@ const imageProviders = require('./image-providers').createImageProviders({
   }
 });
 const reviewService = require('./review-service').createReviewService();
+const reviewWriter = require('./review-writer').createReviewWriter();
 const aiCore = require('./ai-core');
 const episodeSlots = require('./episode-slots');
 const { createApiService } = require('./api-integration');
@@ -134,7 +141,12 @@ const windowTaskCounts = new Map();
 const windowTaskChannels = new Set(['chatgpt:execute', 'workflow:execute', 'ai:batch', 'automation:run', 'quality:check', 'quality:propose', 'director:propose', 'assistant:ask', 'documents:replace-project-text', 'documents:undo-replacement', 'asset-batch:run', 'codex-queue:prepare', 'project-screening:start']);
 const ipcWindowContext = new (require('node:async_hooks').AsyncLocalStorage)();
 const activeWorkspaceWindow = () => workspaceWindows?.get(ipcWindowContext.getStore()?.sender)?.win || mainWindow;
-const broadcastWorkspace = (channel, payload, except) => workspaceWindows?.broadcast(channel, payload, except);
+let remoteAccess;
+function broadcastWorkspace(channel, payload, except) {
+  if (channel === 'workspace:changed' && payload.projectPath)
+    remoteAccess?.notify(payload.projectPath, payload.type === 'review' ? 'review' : 'project');
+  return workspaceWindows?.broadcast(channel, payload, except);
+}
 const { createProjectScreening, reportScheme } = require('./project-screening');
 protocol.registerSchemesAsPrivileged([{ scheme: reportScheme, privileges: { standard: true, secure: true } }]);
 const projectScreening = createProjectScreening({
@@ -151,6 +163,11 @@ function sendWorkspaceTaskEvent(channel, event) {
   const win = activeWorkspaceWindow();
   if (win && !win.isDestroyed()) win.webContents.send(channel, event);
   const projectPath = ipcWindowContext.getStore()?.projectPath;
+  if (projectPath && ['start','saved','batch-end','complete','applied','error','cancelled','progress'].includes(event.type)) {
+    const {current,total} = event;
+    remoteAccess?.notify(projectPath,'task',{phase:event.type,
+      current:Number(current)||0,total:Number(total)||0});
+  }
   if (projectPath && ['saved', 'batch-end', 'complete', 'applied'].includes(event.type)) broadcastWorkspace('workspace:changed', { type: 'refresh', projectPath });
 }
 const workspaceSync = require('./workspace-service').createWorkspaceService({
@@ -204,6 +221,7 @@ const isolatedUserData = process.env.DIRECTOR_THEATER_QA_USER_DATA || process.en
 if (isolatedUserData) app.setPath('userData', path.resolve(isolatedUserData));
 setCustomTemplateDir(path.join(app.getPath('userData'), 'custom-builtin-templates'));
 const runtimeSupport = require('./runtime-support').createRuntimeSupport(app);
+const releaseNotes = require('./release-notes').createReleaseNotes({ directory: app.getPath('userData') });
 let accountService = null;
 const membershipService = createMembershipService({
   app, dialog, mainWindow: () => mainWindow,
@@ -214,7 +232,8 @@ accountService = createAccountService({
   encodeSecret: v => localSecrets.encodeSecret(v),
   decodeSecret: v => localSecrets.decodeSecret(v),
   getMachineCode: () => membershipService.machineCode(),
-  getPublicKeys: () => membershipService.publicKeys()
+  getPublicKeys: () => membershipService.publicKeys(),
+  allowLocalServer: !app.isPackaged || process.env.DIRECTOR_THEATER_DEBUG === '1' || Boolean(process.env.DIRECTOR_THEATER_QA_USER_DATA)
 });
 let accountRefreshTimer;
 async function syncAccountLease(options, exceptSender) {
@@ -231,6 +250,7 @@ function scheduleAccountRefresh(minIntervalMs) {
 }
 const smokeMode = process.argv.includes('--smoke');
 const uploadSmokeMode = process.argv.includes('--upload-smoke') || process.env.AI_DIRECTOR_UPLOAD_SMOKE === '1';
+let openWorkspace = smokeMode || uploadSmokeMode || !process.argv.includes('--show-update-notes');
 if (smokeMode || uploadSmokeMode || runtimeSupport.compatGpu) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-features', 'SkiaGraphite,Vulkan,MediaRouter,AutofillServerCommunication,OptimizationHints,Translate,BackForwardCache');
 app.commandLine.appendSwitch('disable-background-networking');
@@ -244,6 +264,8 @@ if (!smokeMode && !uploadSmokeMode && !process.env.DIRECTOR_THEATER_QA_USER_DATA
   ownsInstance = app.requestSingleInstanceLock();
   if (!ownsInstance) app.quit();
   else app.on('second-instance', (_event, argv) => {
+    if (argv?.includes('--show-update-notes')) return;
+    openWorkspace = true;
     const deepLink = Array.isArray(argv) ? argv.find(arg => typeof arg === 'string' && arg.startsWith('directortheater://')) : '';
     if (deepLink) void accountService?.handleAuthCallbackUrl?.(deepLink).catch(() => {});
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -281,6 +303,7 @@ const qualityService = createQualityService({
 });
 const automationService = createAutomationService({
   readDocument: file => readTextDocument(file), quality: qualityService,
+  completeEpisode: apiService.completeProjectRequest,
   assertEdit: () => membershipService.assertCanEdit(),
   publishDocument: async (project,file,content,kind) => {
     if(!fileIsInsideDirectory(file,documentFolderForKind(project,kind)))throw Error('输出文件不在对应项目目录内。');
@@ -294,11 +317,13 @@ const automationService = createAutomationService({
     return {file,backup};
   },
   readTemplate: async (project,stage) => {
-    const key = {outline:'seriesOutline',script:'script',shotlist:'shotlist',storyboard:String(project.workflowTemplates?.promptMode)==='15'?'prompt15':'prompt30'}[stage];
-    if (!key) return '';
     const category = {script:'script',shotlist:'storyboard',storyboard:'shared'}[stage];
-    const selected = (project.ruleDocuments || []).filter(d => d.enabled !== false && d.category === category).at(-1)
-      || project.workflowTemplates?.[key];
+    if (category) {
+      const label = {script:'剧本',shotlist:'分镜',storyboard:'提示词'}[stage];
+      return (await apiService.requirementBlock(project, category, label+'要求文件', false))?.text || '';
+    }
+    if (stage !== 'outline') return '';
+    const selected = project.workflowTemplates?.seriesOutline;
     if (!selected?.path && !selected?.builtin) return '';
     if (selected.builtin) {
       await membershipService.assertCanUseBuiltinTemplates();
@@ -307,34 +332,36 @@ const automationService = createAutomationService({
     if (!selected?.path) throw Error('要求文件失效，请重新选择。');
     return readTextDocument(selected.path);
   },
-  runAssetImages: async (project, { episode, registry, options: autoOpt, onLog }) => {
-    let queue;
-    try {
-      queue = codexQueue.buildQueueFromRegistry(registry, { projectTitle: project.title || '', episode });
-    } catch {
-      onLog?.(`第 ${episode} 集自动资产库暂无提示词，尝试通过 Magpie / AI 从本集剧本生成队列…`);
-      const prepared = await codexQueue.prepareViaAi(project, { episode, source: 'auto' });
-      queue = prepared.queue;
-    }
+  runAssetImages: async (project, { registry, options: autoOpt, signal, onLog }) => {
+    const queue = codexQueue.buildQueueFromRegistry(registry, { projectTitle: project.title || '' });
     const providerId = autoOpt?.imageProvider || 'magpie';
     const model = autoOpt?.imageModel || 'codex/gpt-image-2';
     const concurrency = Number(autoOpt?.imageConcurrency) || 2;
-    const batchId = `auto-ep${episode}`;
+    const batchId = 'auto-series-' + crypto.createHash('sha256')
+      .update(JSON.stringify([queue.jobs, providerId, model])).digest('hex').slice(0, 16);
     const existingBatches = await assetBatches.list(project);
+    signal.throwIfAborted();
     if (!existingBatches.some(b => b.id === batchId)) {
       await assetBatches.create(project, batchId, queue, { model, provider_id: providerId });
     }
-    onLog?.(`第 ${episode} 集已建立生图批次 ${batchId}（${queue.jobs.length} 项 · 模型 ${model}），开始通过 ${providerId} 生成 L0 母板…`);
+    await onLog?.(`全剧共 ${queue.jobs.length} 项，使用 ${model} 生成母板。`);
     const driver = imageProviders.get(providerId);
-    const snapshot = await assetBatches.run(project, batchId, driver, { concurrency, resume: true });
+    signal.throwIfAborted();
+    const pause = () => { void assetBatches.pause(project, batchId).catch(() => {}); };
+    const pending = assetBatches.run(project, batchId, driver, { concurrency, resume: true });
+    signal.addEventListener('abort', pause, { once:true });
+    const snapshot = await pending.finally(() => signal.removeEventListener('abort', pause));
     broadcastWorkspace('workspace:changed', { type: 'asset-batch', projectPath: project.projectPath });
     const stagedCount = (snapshot.cards || []).filter(c => ['staged', 'published'].includes(c.state)).length;
-    onLog?.(`第 ${episode} 集自动生图完成：${stagedCount}/${(snapshot.cards || []).length} 张已暂存待目检，可前往「素材 → 批量生图」查看并发布归档。`);
+    signal.throwIfAborted();
+    await onLog?.(`全剧已有 ${stagedCount}/${snapshot.cards.length} 张暂存或归档。请到「素材 → 批量生图」目检。`);
+    if (snapshot.paused || snapshot.cards.some(c => !['staged','published','queued'].includes(c.state)))
+      throw Error('部分图片未完成，请到「批量生图」核对本批次。');
     return { batchId, providerId, model, total: (snapshot.cards || []).length, staged: stagedCount };
   },
   onEvent: event => sendWorkspaceTaskEvent('automation:event', event)
 });
-const directorService=createDirectorService({loadDocuments:(p,episode)=>loadEpisodeDocuments(p,episode),readDocument:file=>readTextDocument(file),assertEdit:()=>membershipService.assertCanEdit(),loadReview:p=>reviewService.load(p),onEvent:event=>sendWorkspaceTaskEvent('automation:event', event)});
+const directorService=createDirectorService({loadDocuments:(p,episode)=>loadEpisodeDocuments(p,episode),readDocument:file=>readTextDocument(file),assertEdit:()=>membershipService.assertCanEdit(),loadReview:reviewService.load,onEvent:event=>sendWorkspaceTaskEvent('automation:event', event)});
 const assistantService=createAssistantService({assertEdit:()=>membershipService.assertCanEdit(),snapshot:p=>directorService.snapshot(p)});
 function assertGenerationIdle() {
   if (assistantService.isBusy() || apiService.isBusy() || activeAiWork || automationService.isBusy() || qualityService.isBusy() || directorService.isBusy()) throw Error('已有生成、检查或优化任务运行，请先暂停或等待完成。');
@@ -1629,19 +1656,19 @@ async function scanProjectFolder(project) {
     project.activeFiles.storyboard = storyboardDocument.path;
   }
   const referencePaths = new Set([...scriptReferenceFiles, ...storyboardReferenceFiles].map((file) => file.path));
-  const oldRules = new Map(project.ruleDocuments.map((doc) => [doc.path, doc]));
+  const oldRules = new Map(project.ruleDocuments.map((doc) => [normalizedPath(doc.path), doc]));
   const scannedRules = [];
   for (const ruleFile of ruleFiles.filter((file) => !referencePaths.has(file.path) && !file.path.startsWith(project.folders.promptTemplates) && file.name !== '导演台-项目记忆.txt')) {
-    const existing = oldRules.get(ruleFile.path);
+    const existing = oldRules.get(normalizedPath(ruleFile.path));
     scannedRules.push(existing || {
       id: uid(), name: ruleFile.name, path: ruleFile.path, category: classifyRuleDocument(ruleFile.name), enabled: false, importedAt: ruleFile.modifiedAt
     });
   }
   project.ruleDocuments = scannedRules;
-  const oldReferences = new Map(project.referenceDocuments.map((doc) => [doc.path, doc]));
+  const oldReferences = new Map(project.referenceDocuments.map((doc) => [normalizedPath(doc.path), doc]));
   project.referenceDocuments = [
-    ...scriptReferenceFiles.map((file) => oldReferences.get(file.path) || ({ id: uid(), name: file.name, path: file.path, category: 'script', enabled: true, outputFormat: true, importedAt: file.modifiedAt })),
-    ...storyboardReferenceFiles.map((file) => oldReferences.get(file.path) || ({ id: uid(), name: file.name, path: file.path, category: 'storyboard', enabled: true, outputFormat: true, importedAt: file.modifiedAt }))
+    ...scriptReferenceFiles.map((file) => oldReferences.get(normalizedPath(file.path)) || ({ id: uid(), name: file.name, path: file.path, category: 'script', enabled: true, outputFormat: true, importedAt: file.modifiedAt })),
+    ...storyboardReferenceFiles.map((file) => oldReferences.get(normalizedPath(file.path)) || ({ id: uid(), name: file.name, path: file.path, category: 'storyboard', enabled: true, outputFormat: true, importedAt: file.modifiedAt }))
   ];
   project.availableFiles = { outline: outlineFiles, script: scriptFiles, storyboard: boardFiles, seedance: seedanceFiles };
   // Document cache entries validate their own stat signatures. Opening one
@@ -1661,7 +1688,29 @@ function matchesEpisodeFile(fileName, episodeNumber) {
     || new RegExp(`EP\\s*${escaped}(?:[^0-9]|$)`, 'i').test(fileName);
 }
 
-async function loadEpisodeDocuments(project, episodeNumber) {
+async function reviewShots(project, episode) {
+  const { shotlist } = await loadEpisodeDocuments(project, episode, true);
+  if (!shotlist) return { shots: [] };
+  const prefix = require('./workflow-files').hash(shotlist.path).slice(0, 16);
+  const shots = require('./director-core').parse(shotlist.content || '').shots
+    .map(({ id, label, heading, line }) => ({ id: prefix + ':' + id, label, heading, line }));
+  return { shots, file: shotlist.path };
+}
+
+async function reviewAction(project, input) {
+  if (input.action === 'note' && input.shotId) {
+    const db = await reviewService.read(project);
+    const video = db.videos.find(v => v.id === input.videoId);
+    if (video?.episode == null) throw Error('先为视频指定集数。');
+    const { shots, file } = await reviewShots(project, video.episode);
+    const shot = shots.find(s => s.id === input.shotId);
+    if (!shot) throw Error('对应镜头已变化，请重新选择，或取消镜头绑定。');
+    input = { ...input, shotLabel: shot.label, shotFile: file, expectedRevision: input.expectedRevision ?? db.updatedAt ?? '' };
+  }
+  return reviewWriter.act(project, input);
+}
+
+async function loadEpisodeDocuments(project, episodeNumber, shotsOnly = false) {
   const folders = makeFolderMap(project.projectPath);
   if (project.preferKnownFiles === true) {
     const registered = store.projects.find(item => normalizedPath(item.projectPath) === normalizedPath(project.projectPath));
@@ -1688,10 +1737,10 @@ async function loadEpisodeDocuments(project, episodeNumber) {
       ? ['.md', '.markdown'] : [extensionForDocumentFormat(format)]) });
   };
   const [outlineFiles, scriptFiles, shotlistFiles, storyboardFiles] = await Promise.all([
-    listForKind(folders.outline, 'outline'),
-    listForKind(folders.script, 'script'),
+    shotsOnly ? [] : listForKind(folders.outline, 'outline'),
+    shotsOnly ? [] : listForKind(folders.script, 'script'),
     listForKind(folders.storyboard, 'shotlist'),
-    listForKind(folders.seedance, 'storyboard')
+    shotsOnly ? [] : listForKind(folders.seedance, 'storyboard')
   ]);
   const readMatch = async (files, kind) => {
     const selected = episodeSlots.episodeByKey(project, episodeNumber)?.activeFiles?.[kind];
@@ -4024,13 +4073,47 @@ async function chooseWorkflowTemplate(project, key) {
 }
 
 let releaseUpdates;
-function showReleaseUpdates(check = false) {
+function showReleaseUpdates(action = false) {
   const target = workspaceWindows?.get(BrowserWindow.getFocusedWindow()?.webContents)?.win
     || workspaceWindows?.live().find(({ win }) => win.isVisible())?.win || mainWindow;
-  target?.webContents.send('updates:show', check);
+  target?.webContents.send('updates:show', action);
+}
+
+function installRemoteAccess() {
+  remoteAccess = require('./remote-service').createRemoteService({
+    logFile: path.join(app.getPath('userData'), 'remote-access.jsonl'),
+    resolveProject: registeredProject, review:reviewService, reviewAction, readText:readTextDocument,
+    shots:reviewShots, frames:(file,seconds)=>mediaProbe.frameWindow(file,probeBinary(),seconds).catch(()=>({times:[],fps:null})),
+    changed:projectPath => broadcastWorkspace('workspace:changed',{type:'review',projectPath}),
+    assertEdit:()=>membershipService.assertCanEdit(),
+    async ask(project,prompt,signal) {
+      const runner = aiCore.normalizeRunnerConfig(project);
+      const result = await aiCore.chatCompletion(runner,[{role:'user',content:prompt}],
+        {signal,maxAttempts:1,maxContinuations:1});
+      return String(result.content || '');
+    },
+    async secrets(project) {
+      const copy = structuredClone(project);
+      await localSecrets.hydrateProjectSecrets(copy);
+      return [copy.aiRunner?.apiKey,...Object.values(copy.aiProfiles||{}).map(profile=>profile?.apiKey)];
+    }
+  });
+  registerIpcHandle('remote:control', async (event, command, value) => {
+    if (!workspaceWindows?.get(event.sender) || event.senderFrame !== event.sender.mainFrame)
+      throw Error('仅主机工作台可控制远程访问。');
+    switch (command) {
+      case 'status': return remoteAccess.status();
+      case 'folder': return (await reviewService.read(registeredProject(value))).folder || '';
+      case 'pair': return remoteAccess.pair();
+      case 'stop': return remoteAccess.stop();
+      case 'start': return remoteAccess.start(value);
+      default: throw Error('不支持的远程设置操作。');
+    }
+  });
 }
 
 function installIpc() {
+  installRemoteAccess();
   const canInstall = app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
     && fsSync.existsSync(path.join(path.dirname(process.execPath), 'Uninstall 导演台剧场.exe'))
     && !fsSync.existsSync(path.join(process.resourcesPath, 'project-screening'))
@@ -4044,7 +4127,11 @@ function installIpc() {
     notify: () => showReleaseUpdates()
   });
   registerIpcHandle('updates:command', (event, action) => {
-    if (!workspaceWindows?.get(event.sender) || event.senderFrame !== event.sender.mainFrame) throw Error('未知窗口');
+    const entry = workspaceWindows?.get(event.sender);
+    if (!entry || event.senderFrame !== event.sender.mainFrame) throw Error('未知窗口');
+    if (action === 'startup-notes') return !smokeMode && entry.number === 1 ? releaseNotes.startup() : null;
+    if (action === 'notes') return releaseNotes.read();
+    if (action === 'notes-read') return releaseNotes.acknowledge();
     return releaseUpdates.command(action);
   });
   registerIpcHandle('workspace:snapshot', (_event, projectPath) => {
@@ -4107,7 +4194,8 @@ function installIpc() {
   });
   registerIpcHandle('automation:cancel', () => automationService.cancel());
   registerIpcHandle('automation:open', async (_event,{project,kind}) => {
-    const relative = {relationships:'06 资产/人物关系网.html',assets:'06 资产/资产与图片提示词.html',reports:'检查报告',outputs:''}[kind];
+    const relative = {relationships:'06 资产/人物关系网.html',assets:'06 资产/资产与图片提示词.html',reports:'检查报告',outputs:'',
+      outline:'02 大纲',script:'03 剧本',shotlist:'04 分镜',storyboard:'05 seedance提示词',delivery:'交付/制作交付.html'}[kind];
     if (relative === undefined) throw Error('未知输出类型。');
     const destination = path.join(project.projectPath,relative);
     if (kind === 'reports' || kind === 'outputs') await fs.mkdir(destination, { recursive: true });
@@ -4164,14 +4252,16 @@ function installIpc() {
   registerIpcHandle('project-screening:archive', (_event, { id, projectPath }) => projectScreening.archive(id, registeredProject(projectPath)));
   registerIpcHandle('project-screening:seed', (_event, id) => projectScreening.seed(id));
   registerIpcHandle('review:load', (_event, project) => reviewService.load(project));
-  registerIpcHandle('review:act', async (_event, { project, input }) => {
-    if(input.action==='note'&&input.shotId){const db=await reviewService.load(project),video=db.videos.find(v=>v.id===input.videoId);if(video?.episode==null)throw Error('先为视频指定集数。');const snapshot=await directorService.snapshot({...project,currentEpisode:video.episode});const shot=snapshot.shots.find(s=>s.id===input.shotId);if(!shot)throw Error('对应镜头已变化，请重新选择，或取消镜头绑定。');input={...input,shotLabel:shot.label,shotFile:snapshot.files.shotlist.path};}
-    return reviewService.act(project,input);
+  registerIpcHandle('review:frames', async (_event, { project, videoId, seconds }) => {
+    const video = await reviewService.currentVideo(project, videoId);
+    return mediaProbe.frameWindow(video.path, probeBinary(), seconds).catch(() => ({ times: [], fps: null }));
   });
+  registerIpcHandle('review:shots', (_event, project) => reviewShots(project, project.currentEpisode));
+  registerIpcHandle('review:act', (_event, { project, input }) => reviewAction(project, input));
   registerIpcHandle('review:choose-folder', async (_event, project) => {
     const choice = await dialog.showOpenDialog(activeWorkspaceWindow(), { title: '选择审片视频文件夹', properties: ['openDirectory'] });
     if (choice.canceled) return null;
-    return reviewService.act(project, { action: 'scan', folder: choice.filePaths[0] });
+    return reviewWriter.act(project, { action: 'scan', folder: choice.filePaths[0] });
   });
   registerIpcHandle('review:export', async (_event, project, options) => {
     const result = await reviewService.exportReport(project, options);
@@ -4182,8 +4272,7 @@ function installIpc() {
     return shell.openPath(directory);
   });
   registerIpcHandle('review:external', async (_event, { project, videoId }) => {
-    const db = await reviewService.load(project), video = db.videos.find((v) => v.id === videoId);
-    if (!video) throw Error('视频不存在。');
+    const video = await reviewService.currentVideo(project, videoId);
     return shell.openPath(video.path);
   });
   registerIpcHandle('membership:status', () => membershipService.status());
@@ -4274,11 +4363,7 @@ function installIpc() {
     if(input.action==='media') {
       const selection=await dialog.showOpenDialog(activeWorkspaceWindow(),{title:'绑定本集真实视频',properties:['openFile'],filters:[{name:'视频',extensions:['mp4','mov','mkv','webm','avi','m4v']}]});
       if(selection.canceled)return {db:await productionService.load(project)};
-      const binary = [
-        path.join(process.resourcesPath, 'media-tools', 'ffprobe.exe'),
-        path.join(__dirname, '..', 'media-tools', 'ffprobe.exe')
-      ].find(candidate => fsSync.existsSync(candidate)) || 'ffprobe';
-      input.probed = await mediaProbe.probe(selection.filePaths[0], binary);
+      input.probed = await mediaProbe.probe(selection.filePaths[0], probeBinary());
     }
     if(input.action==='cue'||input.action==='export-rich') {
       const db=await productionService.load(project);
@@ -4805,6 +4890,7 @@ function installApplicationMenu() {
     {
       label: '帮助',
       submenu: [
+        { label: '本次更新内容…', click: () => showReleaseUpdates('notes') },
         { label: '检查更新…', click: () => showReleaseUpdates(true) },
         { label: '打开项目主页与文档', click: () => { void shell.openExternal('https://github.com/shanxixi0329-dev/DirectorTheater'); } },
         { label: '打开本机数据与诊断日志目录', click: () => { void shell.openPath(app.getPath('userData')); } },
@@ -4850,7 +4936,7 @@ async function createMainWindow() {
       await projectWrites.flush().catch(() => {});
       await serializeStorePersist();
     },
-    isBusy: () => Boolean(projectScreening.isBusy() || assetBatches.isBusy() || codexQueue.isBusy() || activeAiWork || apiService.isBusy() || automationService.isBusy() || qualityService.isBusy() || directorService.isBusy() || assistantService.isBusy()),
+    isBusy: () => Boolean(reviewWriter.isBusy() || projectScreening.isBusy() || assetBatches.isBusy() || codexQueue.isBusy() || activeAiWork || apiService.isBusy() || automationService.isBusy() || qualityService.isBusy() || directorService.isBusy() || assistantService.isBusy()),
     isWindowBusy: win => Boolean(assetBatches.isWindowBusy(win.webContents.id) || codexQueue.isWindowBusy(win.webContents.id) || windowTaskCounts.get(win.webContents.id)),
     cancelWork: () => { codexQueue.cancel(); apiService.cancel(); automationService.cancel(); qualityService.cancel(); directorService.cancel(); assistantService.cancel(); return Promise.all([assetBatches.stopAll(), projectScreening.cancel(undefined, true)]); },
     onClosed: (win, senderId) => {
@@ -4862,6 +4948,7 @@ async function createMainWindow() {
 }
 
 app.on('will-quit', () => {
+  void remoteAccess?.stop();
   releaseUpdates?.stop();
   clearInterval(accountRefreshTimer);
   accountService.dispose();
@@ -4880,6 +4967,11 @@ app.on('will-quit', () => {
 app.whenReady().then(async () => {
   if (!ownsInstance) return;
   if (process.platform === 'win32') app.setAppUserModelId('com.director.theater');
+  if (!openWorkspace) {
+    const requested = await releaseNotes.showAfterUpdate(dialog);
+    // A normal launch can also arrive while the update dialog is open.
+    if (!requested && !openWorkspace) return app.quit();
+  }
   void runtimeSupport.start();
   await membershipService.init();
   await initStore();

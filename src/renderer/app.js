@@ -179,22 +179,45 @@ const accountUI = window.createAccountUI?.({
 const reviewUI = window.createReviewUI({ project: () => state.project, view: () => state.view, api: window.directorApi,
   canEdit: () => membershipCanEdit(), render: () => render(), toast: (message) => showToast(message),
   label: (key) => directorEpisodeSlots.label(state.project, key),
-  onEpisodeChange: async (key) => {
-    // 审片通过数据同步集数，不能模拟点击导航（会被点击动效再次触发）。
-    const project = state.project;
-    const target = directorEpisodeSlots.episodeByKey(project, key)
-      ? Number(key) : directorEpisodeSlots.baseNumber(key);
-    if (!directorEpisodeSlots.episodeByKey(project, target)) return true;
-    if (!await confirmSaveBeforeEpisodeChange(target)) return false;
-    if (state.project !== project) return false;
-    if (Number(project.currentEpisode) !== target) {
-      await activateEpisode(target);
+  onEpisodeChange: changeReviewEpisode });
+
+let reviewRead;
+async function changeReviewEpisode(key) {
+  const project = state.project;
+  const target = directorEpisodeSlots.episodeByKey(project, key)
+    ? Number(key) : directorEpisodeSlots.baseNumber(key);
+  if (!await confirmSaveBeforeEpisodeChange(target) || state.project !== project) return false;
+  if (reviewRead) {
+    state.episodeLoadToken = {};
+    reviewRead = null;
+    updateEpisodeLoadingStatus(null);
+  }
+  if (target === Number(project.currentEpisode) || !directorEpisodeSlots.episodeByKey(project, target)) return true;
+  // Keep the previous documents together until the new set is ready. The
+  // player and note controls are keyed by video ID and need not wait for them.
+  const pending = { project, target };
+  reviewRead = pending;
+  pending.ready = activateEpisode(target).then(ok => {
+    if (ok && reviewRead === pending) {
       scheduleEpisodePositionSave();
+      document.querySelectorAll('.episode-rail [data-episode]').forEach(b =>
+        b.classList.toggle('current', Number(b.dataset.episode) === target));
+      reviewUI.restoreNavigation();
+      if (!['review','review-notes'].includes(state.view)) render();
     }
-    return state.project === project;
-  } });
+    return ok;
+  }).catch(error => { if (reviewRead === pending) reportRendererFailure(error); return false; })
+    .finally(() => { if (reviewRead === pending) reviewRead = null; });
+  return true;
+}
 const automationUI = window.createAutomationUI({project:()=>state.project,api:window.directorApi,
   onSettings:()=>markDirty(),
+  reviewDocument:async(kind,number)=>{
+    if(!['outline','script','shotlist','storyboard'].includes(kind))return;
+    const p=state.project;
+    if(!p?.episodes.some(ep=>Number(ep.number)===number))return showToast('请先刷新成果到编辑页。');
+    if(await selectWorkspaceEpisode(number) && p===state.project){state.view=kind;render();}
+  },
   openLibrary:(kind)=>{state.view=kind==='relationships'?'html-relationships':kind==='assets'?'html-assets':'assets';render();},
   openAssetBatch:()=>{state.view='assets';assetBatchUI.invalidate();render();setTimeout(()=>document.querySelector('.asset-batch-workbench')?.scrollIntoView({block:'start',behavior:'smooth'}),60);},
   render:()=>render(),toast:message=>showToast(message),canEdit:()=>membershipCanEdit(),
@@ -203,7 +226,7 @@ const automationUI = window.createAutomationUI({project:()=>state.project,api:wi
     const p=state.project;
     if(bindings)for(const [number,files] of Object.entries(bindings)) {
       const episode=p.episodes.find(x=>Number(x.number)===Number(number));
-      if(episode)episode.activeFiles={...episode.activeFiles,...files};
+      if(episode){episode.activeFiles={...episode.activeFiles,...files};if(files.source)episode.sourceBinding=files.source;}
       if(Number(p.currentEpisode)===Number(number))p.activeFiles={...p.activeFiles,...files};
       if(Number(p.currentEpisode)===Number(number))for(const [kind,file] of Object.entries(files)){
         const extension=String(file).split('.').at(-1).toLowerCase();if(['txt','md','docx'].includes(extension))p.documentFormats[kind]=extension;
@@ -213,7 +236,7 @@ const automationUI = window.createAutomationUI({project:()=>state.project,api:wi
     if(state.project?.projectPath!==p.projectPath)return;
     if(bindings)for(const [number,files] of Object.entries(bindings)) {
       const episode=scanned.episodes.find(x=>Number(x.number)===Number(number));
-      if(episode)episode.activeFiles={...episode.activeFiles,...files};
+      if(episode){episode.activeFiles={...episode.activeFiles,...files};if(files.source)episode.sourceBinding=files.source;}
     }
     const docs=await window.directorApi.loadEpisodeDocuments(window.DirectorEpisodeReadContext(scanned),scanned.currentEpisode);
     if(state.project?.projectPath!==p.projectPath)return;
@@ -226,7 +249,7 @@ const automationUI = window.createAutomationUI({project:()=>state.project,api:wi
   }});
 
 const assistantUI=window.createAssistantUI({context:assistantContext,api:window.directorApi,canEdit:()=>membershipCanEdit(),toast:message=>showToast(message),act:async(type,target)=>{
-    if(type==='local'&&target==='save'){if(!membershipCanEdit())return showToast('当前会员无法编辑。');for(const kind of dirtyDocumentKinds())await saveFolderDocument(kind,{preserveViewport:true});await reviewUI.saveDrafts();await saveProject({renderAfter:false,preserveViewport:true});showToast('修改已保存。');return;}
+    if(type==='local'&&target==='save'){if(!membershipCanEdit())return showToast('当前会员无法编辑。');for(const kind of dirtyDocumentKinds())await saveFolderDocument(kind,{preserveViewport:true});await reviewUI.saveDrafts();await saveProject({renderAfter:false,preserveViewport:true});showToast(reviewUI.hasDrafts() || dirtyDocumentKinds().length || state.dirty ? '仍有新修改待保存。' : '修改已保存。');return;}
     const button=document.createElement('button');if(type==='view')button.dataset.view=target;else button.dataset.action=target;await handleAppClick({target:button});
   }});
 function assistantContext(){
@@ -984,10 +1007,15 @@ async function fitSeasonRangeToFiles() {
 }
 
 async function selectWorkspaceEpisode(nextEpisode) {
+  if (state.view === 'review') {
+    if (!await changeReviewEpisode(nextEpisode)) return false;
+    reviewUI.selectEpisode(nextEpisode);
+    render();
+    return true;
+  }
   if (state.project && Number(nextEpisode) === Number(state.project.currentEpisode)) return true;
   if (!await confirmSaveBeforeEpisodeChange(nextEpisode)) return false;
   if (!await activateEpisode(nextEpisode)) return false;
-  if (state.view === 'review') reviewUI.selectEpisode(nextEpisode);
   // Browsing episodes is not an edit: remember the position in the background
   // instead of flagging the project as having unsaved changes.
   scheduleEpisodePositionSave();
@@ -1033,7 +1061,7 @@ async function stepEpisodeWithMouse(direction, source = 'mouse') {
   if (episodeSideButtonBusy) return showToast('正在切换集数，请稍候。');
   if (interfaceIsLocked()) return showToast('当前任务进行中，请稍候再切集。');
   const numbers = (state.project.episodes || []).map(item => Number(item.number)).filter(Number.isFinite).sort((a, b) => a - b);
-  const current = numbers.indexOf(Number(state.project.currentEpisode));
+  const current = numbers.indexOf(Number(reviewRead?.target ?? state.project.currentEpisode));
   if (current < 0) return;
   const nextEpisode = numbers[current + direction];
   if (nextEpisode == null) return showToast(direction < 0 ? '已经是第一集。' : '已经是最后一集。');
@@ -1228,6 +1256,7 @@ function setPath(object, dottedPath, value) {
 
 const membershipCanEdit = () => state.membership?.canEdit === true;
 const membershipCanUseBuiltinTemplates = () => state.membership?.canUseBuiltinTemplates === true;
+const accountServiceConfigured = () => state.account?.configured === true || accountUI?.state?.status?.configured === true;
 const membershipSafeActions = new Set([
   'screening-show',
   'html-select', 'html-refresh', 'html-reload', 'html-fullscreen', 'html-choose', 'html-files-toggle',
@@ -1238,8 +1267,7 @@ const membershipSafeActions = new Set([
   'membership-issuer-plan', 'membership-issuer-use-self', 'membership-issuer-paste-machine',
   'account-auth-mode', 'account-login-method', 'account-refresh-captcha', 'account-toggle-pwd',
   'account-browser-auth', 'account-complete-grant', 'account-open-portal', 'account-open-purchase', 'account-copy-contact', 'account-change-password',
-  'account-fill-local', 'account-save-server', 'account-clear-server', 'account-send-code',
-  'account-register', 'account-login', 'account-reset-password', 'account-redeem', 'account-refresh-lease',
+  'account-send-code', 'account-register', 'account-login', 'account-reset-password', 'account-redeem', 'account-refresh-lease',
   'account-refresh-devices', 'account-unbind-device', 'account-logout',
   'set-ui-theme', 'toggle-frog', 'ui-toggle-password',
   'mascot-next-message', 'toggle-script-mode', 'toggle-shotlist-mode', 'toggle-storyboard-mode',
@@ -1261,7 +1289,7 @@ const membershipSafeActions = new Set([
   'review-select', 'review-play', 'review-back', 'review-forward', 'review-frame',
   'review-frame-back', 'review-mute', 'review-fullscreen', 'review-pip', 'review-prev',
   'review-next', 'review-external', 'review-open-folder', 'review-jump', 'review-export',
-  'review-open-video',
+  'review-open-video', 'review-more-notes',
   'unlock-work', 'ai-batch-stop', 'ai-batch-show', 'ai-batch-minimize', 'ai-batch-close', 'ai-batch-copy-draft',
   'stop-batch', 'stop-workflow-batch',
   'assistant-open', 'assistant-close', 'assistant-tab', 'assistant-character',
@@ -1291,14 +1319,18 @@ function membershipValidityText(member) {
   return member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`);
 }
 
-const settingsTabs = ['account', 'activate', 'preferences', 'shortcuts', 'updates'];
+const settingsTabs = ['account', 'activate', 'preferences', 'shortcuts', 'remote', 'updates'];
 const updateUI = window.createUpdateUI({ api: window.directorApi, escapeHTML, showToast });
 
 function renderMembershipModal() {
   const member = state.membership || {};
   const adminAvailable = Boolean(state.membershipAdmin?.available);
-  const allowedTabs = adminAvailable ? [...settingsTabs, 'issuer'] : settingsTabs;
-  const activeTab = allowedTabs.includes(state.membershipTab) ? state.membershipTab : 'account';
+  const accountAvailable = accountServiceConfigured();
+  const allowedTabs = [
+    ...settingsTabs.filter(id => id !== 'account' || accountAvailable),
+    ...(adminAvailable ? ['issuer'] : [])
+  ];
+  const activeTab = allowedTabs.includes(state.membershipTab) ? state.membershipTab : 'activate';
   const issuer = state.membershipIssuer || (state.membershipIssuer = { plan: 'lifetime', machineCode: '', memberName: '', months: 1, years: 1, note: '', issued: null });
   const templatesAvailable = member.builtinTemplatesAvailable;
   const plans = [
@@ -1315,14 +1347,15 @@ function renderMembershipModal() {
     ['admin', '管理员', '内部', '永久管理员授权']
   ];
   const navItems = [
-    ['account', '账号与登录', state.account?.authenticated ? '已登录' : ''],
     ['activate', '会员与授权', member.planLabel || ''],
+    ...(accountAvailable ? [['account', '账号登录', state.account?.authenticated ? '已登录' : '']] : []),
     ['preferences', '界面与偏好', state.uiTheme === 'dark' ? '深色' : state.uiTheme === 'morandi' ? '莫兰迪' : '浅色'],
     ['shortcuts', '快捷键', ''],
+    ['remote', '远程访问', ''],
     ['updates', '软件更新', ''],
     ...(adminAvailable ? [['issuer', '发证小程序', '管理员']] : [])
   ];
-  const sideNav = `<nav class="settings-center-nav" role="tablist" aria-label="账号与设置分区">${navItems.map(([id, label, sub]) => `
+  const sideNav = `<nav class="settings-center-nav" role="tablist" aria-label="会员与设置分区">${navItems.map(([id, label, sub]) => `
     <button type="button" class="settings-nav-item ${activeTab === id ? 'active' : ''}" data-action="membership-tab" data-tab="${id}" role="tab" aria-selected="${activeTab === id}">
       <strong>${label}</strong>${sub ? `<span>${escapeHTML(sub)}</span>` : ''}
     </button>`).join('')}</nav>`;
@@ -1368,6 +1401,7 @@ function renderMembershipModal() {
     <button class="button small" data-action="membership-admin-self-activate">一键激活本机永久会员</button>
   </section>` : '';
   const activateView = `
+    <p class="membership-note">${accountAvailable ? '云端账号已启用。你可以登录账号，也可以继续使用电脑识别码和本机授权码。' : '当前安装使用本机授权码。无需注册或登录账号，按下面两步即可开通。'}</p>
     ${ownerQuickBar}
     ${member.bundledEdition ? '<p class="membership-note">此安装版本已附带永久会员，编辑和全部内置提示词均已解锁，无需激活或续费。AI 生成仍使用你自己配置的服务商和 API。</p>' : `<div class="membership-plans">${plans.map(([id, label, price, duration, note]) => `<article class="membership-plan ${member.plan === id ? 'current' : ''}"><span>${label}</span><strong>${price}</strong><small>${duration}<br>${note}</small></article>`).join('')}</div>`}
     ${!templatesAvailable ? '<p class="membership-note">当前版本使用自行导入的要求文件，可在规则页面选择。</p>' : member.plan === 'free' && member.active ? '<p class="membership-note">免费试用期间可以编辑项目和使用自行导入的要求文件。</p>' : ''}
@@ -1440,11 +1474,12 @@ function renderMembershipModal() {
   if (activeTab === 'issuer') activePane = issuerView;
   else if (activeTab === 'preferences') activePane = preferencesView;
   else if (activeTab === 'shortcuts') activePane = keyboardShortcuts.renderSettings();
+  else if (activeTab === 'remote') activePane = '<div id="remote-settings"></div>';
   else if (activeTab === 'updates') activePane = updateUI.settings();
   else if (activeTab === 'account' && accountUI) activePane = accountUI.render();
   const showIdentityBanner = activeTab === 'activate' || activeTab === 'account';
   modalRoot.innerHTML = `<div class="modal-overlay membership-overlay"><div class="modal membership-modal settings-center-modal">
-    <div class="modal-head"><div><h2>账号与设置</h2></div><button class="modal-close" data-action="close-membership" aria-label="关闭账号与设置">×</button></div>
+    <div class="modal-head"><div><h2>会员与设置</h2></div><button class="modal-close" data-action="close-membership" aria-label="关闭会员与设置">×</button></div>
     <div class="settings-center-body">
       ${sideNav}
       <div class="settings-center-pane">
@@ -1455,6 +1490,8 @@ function renderMembershipModal() {
   </div></div>`;
   if (activeTab === 'account') accountUI?.bindLiveHandlers(modalRoot);
   if (activeTab === 'shortcuts') keyboardShortcuts.bindSettings(modalRoot);
+  if (activeTab === 'remote') window.bindRemoteSettings(modalRoot.querySelector('#remote-settings'),
+    state.projects, state.project, window.directorApi, showToast);
   const dropzone = modalRoot.querySelector('#membership-dropzone');
   if (dropzone) {
     dropzone.addEventListener('dragover', ev => { ev.preventDefault(); dropzone.classList.add('is-dragover'); });
@@ -1579,7 +1616,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const preferences = readWorkspacePreferences();
   const nav = views.filter(([id]) => preferences.pinOptionalTools || !optionalWorkspaceViews.has(id)).map(renderNavItem).join('')
     + (!preferences.pinOptionalTools ? `<details class="optional-tools" ${optionalWorkspaceViews.has(state.view) ? 'open' : ''}><summary>更多工具 <span>2</span></summary>${views.filter(([id]) => optionalWorkspaceViews.has(id)).map(renderNavItem).join('')}</details>` : '')
-    + '<button class="nav-settings-button" data-action="ux-workspace-settings">账号与设置</button>';
+    + '<button class="nav-settings-button" data-action="open-membership">会员与授权</button>';
   const sidebarChecks = state.project && state.view === 'script'
     ? renderScriptChecks('sidebar')
     : state.project && state.view === 'shotlist'
@@ -1616,10 +1653,15 @@ function renderShell(content, { liveEditor = null } = {}) {
   const status = `<span id="workspace-save-state" role="status" aria-live="polite">${renderSaveState()}</span>`;
   const screeningEntry = `<button class="button secondary small" data-action="screening-show" aria-haspopup="dialog">项目初审</button>`;
   const acc = state.account || accountUI?.state?.status || null;
-  const accName = acc?.authenticated
-    ? (String(acc.accountLabel || '').split('@')[0].slice(0, 12) || '已登录')
-    : '账号登录';
-  const accountHub = `<button class="membership-chip account-hub-btn ${state.membership?.canEdit ? 'active' : 'expired'} ${acc?.authenticated ? 'is-signed-in' : ''}" data-action="open-account" aria-haspopup="dialog" title="${escapeHTML(acc?.authenticated ? `已登录：${acc.accountLabel} · ${membershipStatusText()}` : `打开账号与设置（${membershipStatusText()}）`)}"><span class="account-hub-name">${escapeHTML(accName)}</span><span class="account-hub-sep" aria-hidden="true">·</span><span class="account-hub-plan">${escapeHTML(membershipStatusText())}</span></button>`;
+  const accountAvailable = acc?.configured === true;
+  const accName = accountAvailable
+    ? (acc?.authenticated ? (String(acc.accountLabel || '').split('@')[0].slice(0, 12) || '已登录') : '账号登录')
+    : '会员';
+  const hubAction = accountAvailable ? 'open-account' : 'open-membership';
+  const hubTitle = accountAvailable && acc?.authenticated
+    ? `已登录：${acc.accountLabel} · ${membershipStatusText()}`
+    : `打开会员与设置（${membershipStatusText()}）`;
+  const accountHub = `<button class="membership-chip account-hub-btn ${state.membership?.canEdit ? 'active' : 'expired'} ${acc?.authenticated ? 'is-signed-in' : ''}" data-action="${hubAction}" aria-haspopup="dialog" title="${escapeHTML(hubTitle)}"><span class="account-hub-name">${escapeHTML(accName)}</span><span class="account-hub-sep" aria-hidden="true">·</span><span class="account-hub-plan">${escapeHTML(membershipStatusText())}</span></button>`;
   const globalEntries = `${accountHub}${screeningEntry}`;
   const commands = `<button class="button secondary small" data-action="open-projects">打开项目</button><button class="button secondary small" data-action="new-project">新建</button><button class="button secondary small" data-action="ux-workspace-settings">设置</button><button class="button secondary small" data-action="assistant-open">导演助手</button><button class="button small" data-view="generate" ${state.project ? '' : 'disabled'}>生成</button>`;
   const standardBar = (extra = '') => `<div class="topbar-row">${select}<div class="top-actions">${status}${extra}${commands}</div></div>${workspaceUI.renderBar()}`;
@@ -1629,7 +1671,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.20')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.21')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
@@ -3457,7 +3499,7 @@ async function saveCurrentProjectBeforeSwitch({ actionLabel = '切换项目', co
   if (state.dirty) await saveProject({ renderAfter: false, preserveViewport: false });
   await directorUI.saveDrafts();
   await reviewUI.saveDrafts();
-  if (dirtyDocumentKinds().length || state.dirty) {
+  if (dirtyDocumentKinds().length || state.dirty || reviewUI.hasDrafts()) {
     showToast('保存期间还有新修改，已保留当前项目；请保存后再继续。');
     return false;
   }
@@ -4195,7 +4237,14 @@ function render() {
     state.focusEditorAfterEpisodeLoad = false;
     document.querySelector('textarea[data-highlight-layer]')?.focus({ preventScroll: true });
   }
-  if (state.view === 'review') reviewUI.restoreNavigation();
+  if (state.view === 'review') {
+    if (reviewRead?.project === state.project) {
+      updateEpisodeLoadingStatus(reviewRead.target);
+      document.querySelectorAll('.episode-rail [data-episode]').forEach(b =>
+        b.classList.toggle('current', Number(b.dataset.episode) === reviewRead.target));
+    }
+    reviewUI.restoreNavigation();
+  }
   applyMembershipAccess();
   void aiRefreshMagpieReasoning();
   if (projectScreeningUI.isOpen()) projectScreeningUI.render(modalRoot);
@@ -4448,9 +4497,12 @@ async function handleAppKeydown(event) {
     event.preventDefault();
     if (event.repeat) return;
     await documentSaveQueue.drain();
+    await projectSaveQueue.drain();
+    await directorUI.saveDrafts();
+    await reviewUI.saveDrafts();
     for (const kind of dirtyDocumentKinds()) await saveFolderDocument(kind);
     if (state.dirty) await saveProject({ renderAfter: false });
-    return showToast(dirtyDocumentKinds().length ? '仍有新修改待保存。' : '所有修改已保存。');
+    return showToast(dirtyDocumentKinds().length || state.dirty || reviewUI.hasDrafts() ? '仍有新修改待保存。' : '所有修改已保存。');
   }
   const kind = currentDocumentKind();
   if (action === 'save-document' && state.view === 'review' && target.matches?.('#review-note-text')) {
@@ -4574,6 +4626,21 @@ document.addEventListener('change', (event) => {
   void handleAppChange(event).catch(reportRendererFailure);
 });
 
+let settingsRefreshToken;
+function showSettingsNow(tab, loadDevices) {
+  const token = settingsRefreshToken = {};
+  const targetTab = tab === 'account' && !accountServiceConfigured() ? 'activate' : tab;
+  state.membershipTab = targetTab;
+  state.membershipModalOpen = true;
+  renderMembershipModal();
+  if (targetTab === 'account') void window.directorApi.accountSyncLease?.('panel').catch(() => {});
+  void Promise.all([refreshMembership({loadTemplates:false}), accountUI?.refresh?.({loadDevices})])
+    .then(() => {
+      if (settingsRefreshToken === token && state.membershipModalOpen && state.membershipTab === targetTab
+        && !modalRoot.querySelector('input:focus,textarea:focus,select:focus')) renderMembershipModal();
+    }).catch(reportRendererFailure);
+}
+
 async function handleAppClick(event) {
   const button = event.target.closest('[data-action], [data-view]');
   if (!button) return;
@@ -4587,34 +4654,18 @@ async function handleAppClick(event) {
   if(requestedAction?.startsWith('director-'))return directorUI.action(requestedAction,button);
   if(requestedAction?.startsWith('html-'))return htmlLibraryUI.action(requestedAction,button);
   if(requestedAction?.startsWith('flow-')||requestedAction?.startsWith('quality-'))return automationUI.action(requestedAction);
-  if (requestedAction === 'open-account') {
-    state.membershipTab = 'account';
-    state.membershipModalOpen = true;
-    void window.directorApi.accountSyncLease?.('panel').catch(() => {});
-    await refreshMembership({ loadTemplates: false });
-    await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
-    renderMembershipModal();
-    return;
-  }
-  if (requestedAction === 'open-membership') {
-    state.membershipTab = 'activate';
-    state.membershipModalOpen = true;
-    await refreshMembership({ loadTemplates: false });
-    await accountUI?.refresh?.({ loadDevices: false }).catch(() => {});
-    renderMembershipModal();
-    return;
-  }
+  if (requestedAction === 'open-account') return showSettingsNow(accountServiceConfigured() ? 'account' : 'activate', accountServiceConfigured());
+  if (requestedAction === 'open-membership') return showSettingsNow('activate', false);
   if (requestedAction === 'close-membership') {
     state.membershipModalOpen = false;
     closeModal();
     return;
   }
   if (requestedAction === 'membership-tab') {
-    state.membershipTab = [...settingsTabs, 'issuer'].includes(button.dataset.tab) ? button.dataset.tab : 'account';
-    if (state.membershipTab === 'account') {
-      void window.directorApi.accountSyncLease?.('panel').catch(() => {});
-      await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
-    }
+    const requestedTab = button.dataset.tab;
+    state.membershipTab = [...settingsTabs, 'issuer'].includes(requestedTab) ? requestedTab : 'activate';
+    if (state.membershipTab === 'account' && !accountServiceConfigured()) state.membershipTab = 'activate';
+    if (state.membershipTab === 'account') return showSettingsNow('account', true);
     renderMembershipModal();
     return;
   }
@@ -4817,6 +4868,10 @@ async function handleAppClick(event) {
   if (button.dataset.view) {
     if (!state.project) return;
     const nextView = button.dataset.view;
+    if (reviewRead && !['review', 'review-notes'].includes(nextView)) {
+      const pending = reviewRead;
+      if (!await pending.ready || state.project !== pending.project || reviewRead) return;
+    }
     state.view = nextView === 'editor' ? state.editorView : nextView;
     if (['outline', 'script', 'shotlist', 'storyboard'].includes(state.view)) state.editorView = state.view;
     render();
@@ -5319,7 +5374,7 @@ window.directorSaveBeforeClose = async () => {
   const kinds = dirtyDocumentKinds();
   for (const kind of kinds) await saveFolderDocument(kind, { preserveViewport: false });
   if (state.dirty) await saveProject({ renderAfter: false, preserveViewport: false });
-  if (dirtyDocumentKinds().length || state.dirty) throw new Error('保存期间仍有新修改，请先保存再退出。');
+  if (dirtyDocumentKinds().length || state.dirty || reviewUI.hasDrafts()) throw new Error('保存期间仍有新修改，请先保存再退出。');
   return true;
 };
 
@@ -5444,6 +5499,7 @@ window.addEventListener('beforeunload', event => {
     }
     render();
     dismissStartupSplash();
+    if (workspaceBootstrap.number === 1) void updateUI.showStartupNotes();
     if (startupOpenNotice) showToast(startupOpenNotice);
     window.setInterval(async () => {
       try {

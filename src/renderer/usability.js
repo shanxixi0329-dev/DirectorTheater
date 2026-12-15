@@ -20,7 +20,7 @@ function renderLocalCheckContext(kind) {
 }
 
 function renderWorkspacePreferencesEntry() {
-  return `<article class="card workspace-preferences-entry"><div><h2>项目检查规则</h2><p class="hint">配置当前项目的本地检查项与核对依据；软件外观、动效与个人账号请前往「账号与设置」。</p></div><div class="form-actions"><button class="button secondary" data-action="ux-check-settings">本地检查设置</button><button class="button quiet" data-action="ux-workspace-settings">账号与设置</button></div></article>`;
+  return `<article class="card workspace-preferences-entry"><div><h2>项目检查规则</h2><p class="hint">配置当前项目的本地检查项与核对依据；软件外观与动效请前往「设置 → 界面与偏好」。</p></div><div class="form-actions"><button class="button secondary" data-action="ux-check-settings">本地检查设置</button><button class="button quiet" data-action="ux-workspace-settings">界面与偏好</button></div></article>`;
 }
 
 function arrangeUsabilityDialog() {

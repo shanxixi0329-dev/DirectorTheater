@@ -15,6 +15,11 @@ function isLowerKey(value) {
   return Number.isFinite(number) && Math.abs(number - baseNumber(number) - HALF) < EPSILON;
 }
 
+function validKey(value) {
+  const number = Number(value);
+  return number >= 1 && (Number.isSafeInteger(number) || (isLowerKey(number) && Number.isSafeInteger(number * 2)));
+}
+
 function episodeByKey(project, key) {
   return (project?.episodes || []).find((episode) => Number(episode.number) === Number(key)) || null;
 }
@@ -86,6 +91,6 @@ function numberedEpisodePlan(project, start, count) {
   return [...numbered, ...extras].sort((a, b) => Number(a.number) - Number(b.number));
 }
 
-const api = { baseNumber, isLowerKey, episodeByKey, partForKey, label, fileStem, filePart, matchingPart, splitEpisode, numberedEpisodePlan };
+const api = { validKey, baseNumber, isLowerKey, episodeByKey, partForKey, label, fileStem, filePart, matchingPart, splitEpisode, numberedEpisodePlan };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 if (typeof window !== 'undefined') window.episodeSlots = api;

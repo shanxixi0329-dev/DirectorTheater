@@ -30,6 +30,7 @@ window.createUpdateUI = ({ api, escapeHTML, showToast }) => {
     if (['ready', 'scheduled'].includes(phase)) buttons.push(button('reveal', '查看安装包', !canInstall));
     if (!['downloading', 'verifying', 'scheduled'].includes(phase)) buttons.push(button('manual', '手动更新'));
     if (popup) buttons.push(button('dismiss', phase === 'available' ? '稍后' : '收起'));
+    else buttons.push(button('notes', '本次更新内容'));
 
     let detail = '';
     if (['available', 'downloading', 'ready'].includes(phase)) {
@@ -74,22 +75,62 @@ window.createUpdateUI = ({ api, escapeHTML, showToast }) => {
     }
   }
 
+  async function showNotes(startup = false) {
+    try {
+      const notes = await api.updateCommand(startup ? 'startup-notes' : 'notes');
+      if (!notes || document.querySelector('dialog.release-notes[open]')) return;
+      const items = list => list.map(({ title, detail }) => `
+        <li><strong>${escapeHTML(title)}</strong><p>${escapeHTML(detail)}</p></li>`).join('');
+      const dialog = document.createElement('dialog');
+      dialog.className = 'release-panel release-notes';
+      dialog.setAttribute('aria-labelledby', 'release-notes-title');
+      dialog.innerHTML = `
+        <header>
+          <div class="release-meta">导演台剧场 · V${escapeHTML(notes.version)}
+            ${notes.date ? `<time>${escapeHTML(notes.date)}</time>` : ''}
+          </div>
+          <h2 id="release-notes-title">${startup ? '更新完成' : '本次更新内容'}</h2>
+        </header>
+        <div class="release-notes-body">
+          <ul>${items(notes.changes)}</ul>
+          ${notes.recent?.length ? `<h3>近期改动</h3><ul>${items(notes.recent)}</ul>` : ''}
+        </div>
+        <footer>
+          <span>可在「帮助 → 本次更新内容」回看</span>
+          <button type="button" class="button" autofocus>知道了</button>
+        </footer>`;
+      dialog.querySelector('button').addEventListener('click', () => dialog.close());
+      dialog.addEventListener('keydown', event => event.stopPropagation());
+      dialog.addEventListener('close', () => {
+        dialog.remove();
+        if (startup) void api.updateCommand('notes-read').catch(() => showToast('未能保存已读状态，下次启动会再次提醒。'));
+      }, { once: true });
+      document.body.append(dialog);
+      dialog.showModal();
+    } catch {
+      showToast('暂时无法显示更新内容，请稍后从「帮助」中查看。');
+    }
+  }
+
   document.addEventListener('click', event => {
     const control = event.target.closest('.release-panel [data-update]');
     if (!control) return;
     const action = control.dataset.update;
     if (action === 'dismiss') notice.hidden = true;
+    else if (action === 'notes') void showNotes();
     else if (action === 'automatic') void run(control.checked ? 'enable' : 'disable');
     else void run(action);
   });
   api.onUpdateState(refresh);
-  api.onUpdateShow(check => {
+  api.onUpdateShow(action => {
+    if (action === 'notes') return void showNotes();
     notice.hidden = false;
     refresh(state);
-    if (check) void run('check');
+    if (action) void run('check');
   });
   void run('status');
   return {
+    showStartupNotes: () => showNotes(true),
     settings() {
       notice.hidden = true;
       return `<section class="release-panel release-settings">${content(false)}</section>`;

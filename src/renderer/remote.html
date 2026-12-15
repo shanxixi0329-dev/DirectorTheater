@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>导演台剧场 · 远程访问</title>
+<link rel="stylesheet" href="/design-tokens.css">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/review.css">
+<link rel="stylesheet" href="/remote.css">
+<script defer src="/episode-slots.js"></script>
+<script defer src="/keyboard-shortcuts.js"></script>
+<script defer src="/confirm-dialog.js"></script>
+<script defer src="/review-ui.js"></script>
+<script defer src="/remote-client.js"></script>
+</head>
+<body>
+<section id="gate" hidden>
+  <form class="card" id="login">
+    <div class="eyebrow">DIRECTOR THEATER</div><h1>连接导演台剧场</h1>
+    <p class="hint">在 Windows 主机打开「会员与设置 → 远程访问」，获取一次性配对码。</p>
+    <label class="field">配对码<input id="code" required maxlength="40" autocomplete="one-time-code" spellcheck="false" autocapitalize="none"></label>
+    <button class="button">连接主机</button>
+  </form>
+</section>
+<div id="desk" hidden>
+  <header>
+    <strong>导演台剧场</strong><select id="projects" aria-label="共享项目"></select>
+    <nav><button data-view="projects">项目管理</button><button data-view="review">审片</button><button data-view="review-notes">审片意见</button>
+      <button data-view="files">项目文件</button><button data-view="ai" hidden>AI 助手</button></nav>
+    <small id="connected" role="status">正在连接</small><button id="refresh">刷新</button><button id="logout">退出</button>
+  </header>
+  <div id="sub"><span id="access"></span><span id="progress" role="status"></span></div>
+  <main id="page"></main>
+</div>
+<div id="message" role="alert" hidden></div>
+</body>
+</html>

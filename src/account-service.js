@@ -19,6 +19,31 @@ function normalizeServerUrl(raw) {
   return parsed.href.replace(/\/+$/, '');
 }
 
+function isLocalServerUrl(raw) {
+  try {
+    const hostname = new URL(String(raw || '')).hostname.toLowerCase().replace(/\.$/, '');
+    return hostname === 'localhost'
+      || hostname.endsWith('.localhost')
+      || /^127(?:\.\d{1,3}){3}$/.test(hostname)
+      || hostname === '0.0.0.0'
+      || hostname === '::1'
+      || hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function isSecureServerUrl(raw) {
+  try { return new URL(String(raw || '')).protocol === 'https:'; }
+  catch { return false; }
+}
+
+function isAllowedServerUrl(raw, allowLocalServer) {
+  if (!raw) return true;
+  if (isLocalServerUrl(raw)) return allowLocalServer;
+  return allowLocalServer || isSecureServerUrl(raw);
+}
+
 function defaultHttpRequest(urlString, { method = 'GET', headers = {}, body = null, timeoutMs = 12000 } = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(urlString);
@@ -72,7 +97,8 @@ function createAccountService({
   getPublicKeys = () => [],
   getDeviceName = () => os.hostname(),
   httpRequest = defaultHttpRequest,
-  bundledConfigPath = path.join(__dirname, 'licensing', 'account-server.json')
+  bundledConfigPath = path.join(__dirname, 'licensing', 'account-server.json'),
+  allowLocalServer = true
 }) {
   const configPath = () => path.join(userData(), 'account-config.json');
   const sessionPath = () => path.join(userData(), 'account-session.json');
@@ -107,22 +133,29 @@ function createAccountService({
     const saved = await readJson(configPath());
     if (saved && Object.prototype.hasOwnProperty.call(saved, 'serverBaseUrl')) {
       const url = normalizeServerUrl(saved.serverBaseUrl || '');
-      return { serverBaseUrl: url, serverSource: url ? 'user' : 'none' };
+      if (isAllowedServerUrl(url, allowLocalServer)) {
+        return { serverBaseUrl: url, serverSource: url ? 'user' : 'none' };
+      }
     }
     const envUrl = String(process.env.DIRECTOR_THEATER_ACCOUNT_API || '').trim();
     if (envUrl) {
-      return { serverBaseUrl: normalizeServerUrl(envUrl), serverSource: 'env' };
+      const url = normalizeServerUrl(envUrl);
+      if (isAllowedServerUrl(url, allowLocalServer)) return { serverBaseUrl: url, serverSource: 'env' };
     }
     const bundled = bundledConfigPath ? await readJson(bundledConfigPath) : null;
     const bundledUrl = String(bundled?.defaultServerBaseUrl || '').trim();
     if (bundledUrl) {
-      return { serverBaseUrl: normalizeServerUrl(bundledUrl), serverSource: 'bundled' };
+      const url = normalizeServerUrl(bundledUrl);
+      if (isAllowedServerUrl(url, allowLocalServer)) return { serverBaseUrl: url, serverSource: 'bundled' };
     }
     return { serverBaseUrl: '', serverSource: 'none' };
   }
 
   async function configureServer(serverBaseUrl) {
     const normalized = normalizeServerUrl(serverBaseUrl);
+    if (!isAllowedServerUrl(normalized, allowLocalServer)) {
+      throw new Error('正式版只接受已部署的 HTTPS 账号服务，不能连接本机或明文 HTTP 地址。');
+    }
     await serializeSession('account', async () => {
       const previous = await getConfig();
       if (normalized !== previous.serverBaseUrl) {
@@ -709,4 +742,4 @@ function createAccountService({
   };
 }
 
-module.exports = { createAccountService, normalizeServerUrl };
+module.exports = { createAccountService, normalizeServerUrl, isLocalServerUrl, isSecureServerUrl };

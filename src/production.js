@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const extras = require('./production-extras');
+const slots = require('./episode-slots');
 const qaEngine = require('./production-qa');
 const hash = text => crypto.createHash('sha256').update(String(text || '')).digest('hex');
 const stamp = () => new Date().toISOString();
@@ -53,7 +54,7 @@ function contextText(project, db, ep, task) {
   const references = (ep.references || []).map(doc => `### ${doc.name}（${doc.path}）\n${doc.content}`).join('\n\n') + '\n\n### 本项目结构化规则与逐集资产关系\n待确认条目只作待核查线索，不得写成确定事实。\n' + JSON.stringify(facts,null,2);
   const accepted = dependencies(ep, task).map(t => `### 已验收：${roles.find(r => r.id === t.id).name}\n${t.versions.at(-1)?.content || ''}`).join('\n\n');
   const memories = db.memory.filter(m => m.status === 'confirmed' && (!m.from || m.from <= ep.number) && (!m.to || m.to >= ep.number));
-  return `# ${project.title} · 第${ep.number}集 · ${role.name}\n\n## 本次职责\n${role.brief}\n\n## 制作约定\n${principles}\n\n## 项目规则与记忆\n${ep.policy?.priority || ''}\n${JSON.stringify(ep.policy?.memory || {}, null, 2)}\n\n## 规则和参照全文\n${references || '未导入：执行前请补充本项目规则，不得自行套用其他项目时长。'}\n\n## 已确认连续性\n${memories.map(m => `${m.text}\n依据：${m.evidence}`).join('\n') || '暂无；不得补造。'}\n\n## 本集资料快照\n${docs}\n\n## 上游验收结果\n${accepted || '无'}\n\n## 本轮返修问题\n${task.issues.filter(i => !i.resolved).map(i => `${i.location}：${i.detail}\n证据：${i.evidence}`).join('\n') || '无'}\n\n## 交付\n输出完整结果；不以摘要代替正文。事实不明处列出待确认项。只完成当前职责。`;
+  return `# ${project.title} · 第${slots.fileStem(project,ep.number)} · ${role.name}\n\n## 本次职责\n${role.brief}\n\n## 制作约定\n${principles}\n\n## 项目规则与记忆\n${ep.policy?.priority || ''}\n${JSON.stringify(ep.policy?.memory || {}, null, 2)}\n\n## 规则和参照全文\n${references || '未导入：执行前请补充本项目规则，不得自行套用其他项目时长。'}\n\n## 已确认连续性\n${memories.map(m => `${m.text}\n依据：${m.evidence}`).join('\n') || '暂无；不得补造。'}\n\n## 本集资料快照\n${docs}\n\n## 上游验收结果\n${accepted || '无'}\n\n## 本轮返修问题\n${task.issues.filter(i => !i.resolved).map(i => `${i.location}：${i.detail}\n证据：${i.evidence}`).join('\n') || '无'}\n\n## 交付\n输出完整结果；不以摘要代替正文。事实不明处列出待确认项。只完成当前职责。`;
 }
 function createService() {
   const locks = new Map();
@@ -80,8 +81,9 @@ function createService() {
   async function act(project, input) { return withLock(project, async () => {
     const db = await load(project);
     if (input.revision !== db.revision) throw new Error('制作记录已更新，请刷新后重试。');
-    const number = Number(input.episode || project.currentEpisode);
-    if (!Number.isInteger(number) || number < 1) throw new Error('集数无效。');
+    const number = Number(input.episode ?? project.currentEpisode);
+    if (!slots.validKey(number)) throw new Error('集数无效。');
+    if (input.action === 'sync' && number !== Number(project.currentEpisode)) throw new Error('当前集已经变化，请切回对应集后同步。');
     let ep = db.episodes[number];
     if (!ep) ep = db.episodes[number] = createEpisode(number);
     const task = ep.tasks.find(t => t.id === input.task);
@@ -152,7 +154,7 @@ function createService() {
       case 'memory': {
         if (!String(input.text || '').trim() || !String(input.evidence || '').trim()) throw new Error('连续性记忆需要内容和依据。');
         const from = Number(input.from) || number, to = Number(input.to) || from;
-        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) throw new Error('记忆适用集数无效。');
+        if (!slots.validKey(from) || !slots.validKey(to) || to < from) throw new Error('记忆适用集数无效。');
         db.memory.push({ id: crypto.randomUUID(), text: input.text, evidence: input.evidence, from, to, status: 'pending', at: stamp() }); break;
       }
       case 'confirm-memory': {
@@ -162,7 +164,7 @@ function createService() {
         break;
       }
       case 'export': {
-        const destination = path.join(project.projectPath, '10 制作任务与交接', `第${number}集-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`);
+        const destination = path.join(project.projectPath, '10 制作任务与交接', `第${slots.fileStem(project,number)}-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`);
         await fs.mkdir(destination, { recursive: true });
         for (const t of ep.tasks) {
           const name = roles.find(r => r.id === t.id).name;

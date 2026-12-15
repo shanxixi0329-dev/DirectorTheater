@@ -7,7 +7,7 @@
 **面向短剧与 AI 漫剧制作人员的 Windows 桌面工作台——从改稿到审片，专注这一集。**
 
 [![官网与在线演示](https://img.shields.io/badge/官网与在线演示-立即访问-d99445?style=for-the-badge)](https://shanxixi0329-dev.github.io/DirectorTheater/workflow.html#demo)
-[![源码版本](https://img.shields.io/badge/源码-V0.1.20-1f6a5c?style=for-the-badge)](CHANGELOG.md)
+[![源码版本](https://img.shields.io/badge/源码-V0.1.21-1f6a5c?style=for-the-badge)](CHANGELOG.md)
 [![免费试用](https://img.shields.io/badge/公开版-7%20天编辑试用-2d3748?style=for-the-badge)](docs/activation.md)
 
 [官网与视频演示](https://shanxixi0329-dev.github.io/DirectorTheater/workflow.html#demo) · [下载 Windows x64 安装包](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest) · [图文上手](docs/quickstart.md) · [会员激活](docs/activation.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [隐私说明](PRIVACY.md)
@@ -16,7 +16,7 @@
 
 ---
 
-**从 V0.1.19 或更早版本升级**　请先[手动安装最新版](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)。从 V0.1.20 起，应用会自动提醒后续更新。可在「账号与设置 → 软件更新」管理提醒。
+**从 V0.1.19 或更早版本升级**　请先[手动安装最新版](https://github.com/shanxixi0329-dev/DirectorTheater/releases/latest)。从 V0.1.20 起，应用会自动提醒后续更新。可在「会员与设置 → 软件更新」管理提醒。
 
 ## 为什么做导演台剧场？
 
@@ -102,7 +102,7 @@
 2. **创建或打开项目**：支持「打开已有项目」「从一个文件开始」「从空白开始」三种入口，选中集数即可开始工作。
 3. **可选进阶配置**：使用 AI 生成前，在应用内配置所需服务并在规则页导入要求文件；制作台绑定视频读取时长时，请将 FFmpeg 的 `ffprobe` 加入系统 `PATH`。
 
-公开版首次使用提供 **7 天编辑试用**。试用到期后仍可正常打开和阅读项目，导入有效授权后可恢复编辑。[查看会员激活步骤](docs/activation.md)
+公开版首次使用提供 **7 天编辑试用**。试用到期后仍可正常打开和阅读项目，导入有效授权后可恢复编辑。当前公开版不要求注册云端账号，复制电脑识别码申请本机授权即可。[查看会员流程](docs/activation.md)
 
 ---
 

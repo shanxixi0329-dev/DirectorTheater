@@ -587,7 +587,8 @@ function createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocu
     assertActive(signal);
     const mainKind = kind === 'script' ? 'source' : kind === 'storyboard'
       && !episodeSlots.episodeByKey(project, current)?.shotlistSkipped ? 'shotlist' : 'script';
-    const alreadyHasMaterial = (materialKind) => (currentMatches[materialKind] || [])
+    const alreadyHasMaterial = (materialKind) => alreadyReadFiles.some(item => item?.kind === materialKind && item.content?.trim())
+      || (currentMatches[materialKind] || [])
       .some((file) => preparedFiles.has(keyOf(safeProjectPath(file.path))));
     const currentInput = alreadyHasMaterial(mainKind) ? '' : await material(current, mainKind, currentMatches,
       `第${episodeSlots.label(project, current)}集${materialLabels[mainKind]}`, true);
@@ -596,7 +597,7 @@ function createReadOnlyProjectAgent({ project, episodeNumber, kind, readTextDocu
       const outline = alreadyHasMaterial('outline') ? '' : await material(current, 'outline', currentMatches, '本集大纲');
       if (outline) sections.push(`【本集大纲：作为本集范围和结构参照，不能越过本集小说原文事实】\n${outline}`);
     } else if (mainKind === 'shotlist') {
-      const script = await material(current, 'script', currentMatches, '本集剧本');
+      const script = alreadyHasMaterial('script') ? '' : await material(current, 'script', currentMatches, '本集剧本');
       if (script) sections.push(`【本集剧本：核对本集镜头事实和对白】\n${script}`);
       const outline = alreadyHasMaterial('outline') ? '' : await material(current, 'outline', currentMatches, '本集大纲');
       if (outline) sections.push(`【本集大纲：核对情绪节奏与收尾钩子】\n${outline.slice(0, 6000)}`);

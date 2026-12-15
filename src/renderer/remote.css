@@ -1,0 +1,32 @@
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg,#101417);color:var(--ink,#eee);font:14px/1.5 "Microsoft YaHei","PingFang SC",sans-serif;overflow:auto}
+#gate{display:grid;place-items:center;min-height:100dvh;padding:20px}
+#login{width:min(410px,100%);padding:30px}
+#login input{margin:8px 0 16px;font:18px monospace;letter-spacing:.1em}
+#login button{width:100%}
+#desk{display:flex;flex-direction:column;height:100dvh;gap:8px;padding:12px;box-sizing:border-box}
+header,nav,#sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header strong{font-size:17px;margin-right:6px}
+header button{background:transparent;border:1px solid transparent;border-radius:8px;color:inherit;padding:7px 12px;cursor:pointer}
+header button:hover,nav button[aria-current=true]{background:var(--soft);border-color:var(--line)}
+#connected{margin-left:auto;color:var(--green)}
+#projects{max-width:min(40vw,340px);background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:7px;padding:7px}
+#sub{color:var(--muted);font-size:12px;justify-content:space-between;padding:0 4px}
+#page{display:flex;flex-direction:column;min-height:0;flex:1;overflow:auto}
+#page>.review-view{margin:0;max-width:none;width:100%}
+#page .review-notes-view{overflow:auto}
+#page .review-view .review-player-card{min-width:0}
+#message{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);z-index:10000;background:#184938;color:#fff;border:1px solid #509e86;padding:12px 22px;border-radius:9px;max-width:80vw}
+[data-action=review-external],[data-action=review-open-folder],[data-action=review-folder],[data-action=review-rescan],.review-export-controls{display:none!important}
+.readonly :is([data-action=review-resolve],[data-action=review-edit],[data-action=review-delete],[data-action=review-note-focus],[data-action=review-clear]){display:none}
+.reader{display:grid;grid-template-columns:minmax(200px,25%) 1fr;min-height:0;flex:1;gap:12px}
+.reader aside,.reader article{overflow:auto}
+.reader button{display:block;text-align:left;overflow-wrap:anywhere;width:100%;margin-top:5px;white-space:normal}
+.reader button[aria-current=true]{color:var(--green);border-color:currentColor}
+#page pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:16px;line-height:1.95;margin:20px auto;max-width:55em}
+.ask{width:min(840px,100%);margin:0 auto;overflow:auto}
+.ask textarea{width:100%;min-height:140px}
+@media(max-width:760px){#desk{height:auto;min-height:100dvh}#page>.review-view{min-height:1020px}.reader{grid-template-columns:1fr}.reader aside{max-height:230px}}
+
+.project-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px;overflow:auto}
+.project-overview h2{overflow-wrap:anywhere}

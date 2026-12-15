@@ -5,6 +5,8 @@ const crypto = require('node:crypto');
 const core = require('./ai-core');
 const durations = require('./renderer/shotlist-duration');
 const F = require('./workflow-files');
+const { protectShots } = require('./shot-dialogue');
+const { compareShotDialogue } = require('./production-qa');
 const { formatMarkdownContext, recordAiUsage } = require('./ai-agent-engine');
 const ITEMS = [
   ['structure','格式与完整性'], ['dialogue','原文台词与说话人'], ['content','内容与原文事实'],
@@ -24,6 +26,13 @@ function dialogues(text) {
       && (/(?:[：:]\s*[“"「]|(?:V\.?O\.?|O\.?S\.?)\s*[：:]|^\s*(?:\*\*)?[\u4e00-\u9fffA-Za-z]{1,12}(?:\*\*)?(?:\s*[（(][^\n]{0,25}[）)])?\s*[：:])/.test(line)
         || /\{[^}\r\n]+\}/.test(line)))
     .map(line => line.replace(/\*\*/g, '').replace(/\s+/g, '').replace(/[“”「」"]/g, ''));
+}
+function protectCandidate(report, current, candidate) {
+  if (report.settings?.protectDialogue === false) return;
+  if (report.kind === 'shotlist') return protectShots(current, candidate);
+  if (JSON.stringify(dialogues(current)) !== JSON.stringify(dialogues(candidate))) {
+    throw Error('候选修改了受保护的台词或说话顺序，已拦截。可重新生成候选，或在设置中明确取消保护。');
+  }
 }
 function normalizeIssues(value, texts) {
   if (!Array.isArray(value)) throw Error('检查报告缺少 issues 列表，请重试。');
@@ -106,7 +115,16 @@ function createQualityService({ readDocument, saveDocument, localScript = () => 
       if(kind==='script'&&!/[“「"][^”」"]+[”」"]/.test(source)){coverage.push('原文缺少可逐字核对的引号台词，忠实度需人工确认');incomplete=true;}
       if (kind === 'script' && source.trim()) issues.push(...localScript(content,source).filter(x => x.level !== 'pass').map(x => ({...x,title:x.message || x.title,explanation:x.explanation || x.detail || '',location:localLocation(x),item:'dialogue',origin:'本地台词检查'})));
       else if (kind === 'storyboard' && script.trim()) issues.push(...localPrompt(content,script,shotlist).filter(x => x.level !== 'pass' && /台词|对白|说话|人物|角色|V\.?O|O\.?S/i.test(x.title+' '+x.detail)).map(x => ({...x,title:x.message || x.title,explanation:x.explanation || x.detail || '',location:localLocation(x),item:'dialogue',origin:'本地提示词检查'})));
-      else coverage.push('台词来源不足，相关检查待补齐材料');
+      else if (kind === 'shotlist' && script.trim()) {
+        const result = compareShotDialogue(script, content);
+        if (result.incomplete) incomplete = true;
+        coverage.push(result.incomplete ? '部分分镜台词未完成核对，请人工确认' : '已按镜序核对剧本台词、发声人和发声方式');
+        for (const finding of result.findings) {
+          issues.push({ level: 'warning', item: 'dialogue', origin: '本地分镜台词检查', title: finding.category,
+            location: finding.location, explanation: finding.detail, quote: finding.evidence });
+        }
+      }
+      else { coverage.push('台词来源不足，相关检查待补齐材料'); incomplete = true; }
     }
     for (let index = issues.length - 1; index >= 0; index -= 1) {
       if (issues[index].level === 'info') {
@@ -119,7 +137,7 @@ function createQualityService({ readDocument, saveDocument, localScript = () => 
     if(settings.items.includes('timing') && kind==='shotlist'){
       const summary=durations.calculate(content),target=Number(project.targetDuration)||0;
       if(summary.seconds>0){coverage.push(`已按分镜计算总时长 ${summary.seconds} 秒`);if(target&&Math.abs(summary.seconds-target)>Math.max(10,target*.25))issues.push({level:'warning',title:`分镜时长 ${summary.seconds} 秒，与项目参考时长 ${target} 秒有差异`,item:'timing',origin:'本地时长检查',suggestion:'按自己的时长要求确认；参考时长不会强制改变成品。'});}
-      else coverage.push('未识别到逐镜时长，时长需要补充核对');
+      else { coverage.push('未识别到逐镜时长，时长需要补充核对'); incomplete = true; }
     }
     if(settings.items.includes('assets')){
       let assets=[];try{assets=typeof input.assets==='string'?JSON.parse(input.assets).assets||[]:input.assets?.assets||[];}catch{}
@@ -182,7 +200,7 @@ function createQualityService({ readDocument, saveDocument, localScript = () => 
       {role:'user',content:proposePrompt}], { task: 'quality-propose', jsonMode: true });
     const candidate = F.parseJSON(response.content);
     if (typeof candidate.content!=='string' || !candidate.content.trim() || !Array.isArray(candidate.changes)) throw Error('候选内容不完整，请重试。');
-    if (report.settings.protectDialogue && JSON.stringify(dialogues(current)) !== JSON.stringify(dialogues(candidate.content))) throw Error('候选修改了受保护的台词或说话顺序，已拦截。可重新生成候选，或在设置中明确取消保护。');
+    protectCandidate(report, current, candidate.content);
     if(report.settings.optimizationScope==='format'){
       const normalized=text=>text.replace(/^【生成模型：[^\n]+】\s*/,'').replace(/[\s*`#_]/g,'');
       if(normalized(current)!==normalized(candidate.content))throw Error('仅格式模式下，候选更改了正文，已拦截。请重试或选择其他优化范围。');
@@ -199,12 +217,17 @@ function createQualityService({ readDocument, saveDocument, localScript = () => 
     const report = candidate.report;
     assertReportTarget(project, report);
     F.inside(project,path.relative(project.projectPath,report.path));
-    if (F.hash(await readDocument(report.path))!==report.originalHash) throw Error('原稿已更改，不能覆盖。请重新检查。');
+    const current = await readDocument(report.path);
+    if (F.hash(current)!==report.originalHash) throw Error('原稿已更改，不能覆盖。请重新检查。');
+    const protection = project.qualityOptions?.protectDialogue === true
+      ? { ...report, settings: { ...report.settings, protectDialogue: true } } : report;
+    protectCandidate(protection, current, candidate.content);
     await assertEdit();
     const backup = F.inside(project,`.ai-director/优化备份/${id}/${path.basename(report.path)}`);
     await fs.mkdir(path.dirname(backup),{recursive:true}); await fs.copyFile(report.path,backup);
     const companion=/\.txt$/i.test(report.path)&&['script','storyboard'].includes(report.kind)?report.path.replace(/\.txt$/i,'.docx'):'';
     if(companion)await fs.copyFile(companion,backup.replace(/\.txt$/i,'.docx')).catch(e=>{if(e.code!=='ENOENT')throw e;});
+    if (F.hash(await readDocument(report.path))!==report.originalHash) throw Error('备份期间原稿已变化，请刷新后重试。');
     const result = await saveDocument(project,report.kind,candidate.content,report.path);
     const savedFile = result.path || report.path;
     const savedHash = F.hash(await readDocument(savedFile));

@@ -16,4 +16,19 @@ async function probe(file,binary){
  return {path:absolute,size:stat.size,modifiedAt:stat.mtimeMs,hash:await fileHash(absolute),duration,width:video.width,height:video.height,fps:video.avg_frame_rate,codec:video.codec_name,audio:data.streams.filter(s=>s.codec_type==='audio').map(s=>({codec:s.codec_name,channels:s.channels})),provenance:'ffprobe'};
 }
 async function verify(media){const stat=await fsp.stat(media.path);if(stat.size!==media.size||await fileHash(media.path)!==media.hash)throw Error('视频文件已经更改，请重新绑定并复核点位：'+media.path);}
-module.exports={probe,verify,fileHash};
+// Query a short window on demand. Presentation order can differ from packet order.
+async function frameWindow(file, binary, seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) throw Error('视频时间点无效。');
+  const interval = `${Math.max(0, seconds - 2)}%${seconds + 3}`;
+  const output = await new Promise((resolve, reject) => execFile(binary,
+    ['-v', 'error', '-read_intervals', interval, '-select_streams', 'v:0', '-show_entries',
+      'packet=pts_time:stream=avg_frame_rate:format=start_time', '-of', 'json', path.resolve(file)],
+    { windowsHide: true, timeout: 8000, maxBuffer: 1024 * 1024 },
+    (err, text) => err ? reject(err) : resolve(text)));
+  const data = JSON.parse(output), offset = Number(data.format?.start_time) || 0;
+  const [num, den] = String(data.streams?.[0]?.avg_frame_rate || '').split('/').map(Number);
+  const times = (data.packets || []).map(packet => Number(packet.pts_time) - offset)
+    .filter(value => Number.isFinite(value) && value >= 0).sort((a,b) => a - b);
+  return { times: [...new Set(times)], fps: den && num > 0 ? num / den : null };
+}
+module.exports={probe,verify,fileHash,frameWindow};

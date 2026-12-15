@@ -11,8 +11,8 @@ function createDirectorService({loadDocuments,readDocument=file=>fs.readFile(fil
   async function transaction(p,task){const key=path.resolve(p.projectPath);if(locks.has(key))throw Error('正在保存本项目，请稍后再试。');locks.set(key,true);try{return await task();}finally{locks.delete(key);}}
   function assetsFor(db,p){const out=db.assets.map(a=>({...a}));for(const a of p.assets||[]){if(!a.id||!['role','scene','prop','voice'].includes(a.category)||out.some(x=>x.id===a.id))continue;out.push({id:a.id,name:a.standardName||a.name||path.basename(a.path||'素材'),type:a.category,aliases:[],consistency:'',image:/\.(png|jpe?g|webp|gif|bmp)$/i.test(a.path||'')?a.path:'',origin:'项目素材'});}return out;}
   async function imageUrl(file){if(!file)return '';if(!/\.(png|jpe?g|webp|gif|bmp)$/i.test(file))return '';try{if(!(await fs.stat(file)).isFile())return '';}catch{return '';}return pathToFileURL(file).href;}
-  async function snapshot(p){
-    const episode=String(p.currentEpisode),[db,docs,review]=await Promise.all([database(p),loadDocuments(p,p.currentEpisode),loadReview(p)]),files={};
+  async function snapshot(p,verifyReview=false){
+    const episode=String(p.currentEpisode),[db,docs,review]=await Promise.all([database(p),loadDocuments(p,p.currentEpisode),loadReview(p,{episode:p.currentEpisode,verify:verifyReview})]),files={};
     for(const kind of ['source','outline','script','shotlist','storyboard']){
       const descriptor=kind==='source'?{path:p.activeFiles?.source||p.source?.currentPath||p.source?.path,name:p.source?.name}:docs[kind];
       if(!descriptor?.path){files[kind]=null;continue;}
@@ -25,9 +25,9 @@ function createDirectorService({loadDocuments,readDocument=file=>fs.readFile(fil
     const assets=assetsFor(db,p);await Promise.all(assets.map(async a=>{a.url=await imageUrl(a.image);}));
     const hashes=Object.fromEntries(Object.entries(files).map(([k,v])=>[k,v?.content.trim()?v.hash:'']));
     hashes.assets=assets.length?hash(JSON.stringify(assets.map(({url,...a})=>a))):'';
-    const videos=(review.videos||[]).filter(v=>String(v.episode)===episode),notes=(review.notes||[]).filter(n=>videos.some(v=>v.id===n.videoId));
+    const videos=(review.videos||[]).filter(v=>!v.missing&&String(v.episode)===episode),notes=(review.notes||[]).filter(n=>videos.some(v=>v.id===n.videoId));
     hashes.quality=hashes.script||hashes.shotlist||hashes.storyboard?'available':'';
-    hashes.review=videos.length?hash(JSON.stringify({videos:videos.map(v=>({id:v.id,status:v.status,openCount:v.openCount,missing:v.missing})),notes})) :'';
+    hashes.review=videos.length?hash(JSON.stringify({videos:videos.map(v=>({id:v.id,contentHash:v.contentHash,status:v.status,openCount:v.openCount})),notes})) :'';
     const records=db.episodes[episode]||{},parsed=D.parse(files.shotlist?.content||''),shotMetadata=records.shots||{};
     for(const shot of parsed.shots){shot.localId=shot.id;shot.id=hash(files.shotlist?.path||'').slice(0,16)+':'+shot.localId;}
     const result={episode,projectPath:p.projectPath,files,assets,hashes,stages:D.STAGES.map(stage=>({...stage,status:D.stageStatus(stage.id,hashes,records.stages?.[stage.id])})),shots:parsed.shots,warnings:parsed.warnings,metadata:shotMetadata,revision:hash(JSON.stringify(db)),revisions:db.revisions.filter(r=>r.episode===episode),review:{videos,notes,open:notes.filter(n=>!n.resolved).length}};
@@ -43,7 +43,7 @@ function createDirectorService({loadDocuments,readDocument=file=>fs.readFile(fil
   async function save(p,input){await assertEdit();return transaction(p,async()=>{
     const db=await database(p),episode=String(p.currentEpisode),records=db.episodes[episode]||={stages:{},shots:{}};records.stages||={};records.shots||={};
     if(input.action==='stage'){
-      const snapshotValue=await snapshot(p);if(snapshotValue.revision!==input.revision)throw Error('制作记录已变化，请刷新。');
+      const snapshotValue=await snapshot(p,!input.clear&&input.stage==='review');if(snapshotValue.revision!==input.revision)throw Error('制作记录已变化，请刷新。');
       const stage=D.STAGES.find(s=>s.id===input.stage);if(!stage)throw Error('制作阶段不存在。');
       if(!input.clear&&stage.id==='review'&&(snapshotValue.review.open||snapshotValue.review.videos.some(v=>v.status!=='passed'||v.missing)))throw Error('还有未通过的视频或未解决意见，请完成整改和复核后再确认交付。');
       if(!input.clear){if(!snapshotValue.hashes[stage.id]&&!stage.optional)throw Error('先准备这个阶段的文件或资料，再确认。');records.stages[stage.id]={fingerprint:D.fingerprint(stage.id,snapshotValue.hashes),skipped:Boolean(input.skipped&&stage.optional),at:new Date().toISOString()};}

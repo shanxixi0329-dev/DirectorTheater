@@ -20,7 +20,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
     showPwd: false,
     showConfirmPwd: false,
     draft: {
-      serverBaseUrl: '',
       email: '',
       password: '',
       confirmPassword: '',
@@ -81,8 +80,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
         ui.draft.redeemCode = target.value.trim();
       } else if (target.id === 'account-grant-code') {
         ui.draft.grantCode = target.value.trim();
-      } else if (target.id === 'account-server-url') {
-        ui.draft.serverBaseUrl = target.value.trim();
       } else if (target.id === 'account-current-password') {
         ui.draft.currentPassword = target.value;
       } else if (target.id === 'account-new-password') {
@@ -98,10 +95,7 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
       if (ev.key !== 'Enter') return;
       const target = ev.target;
       if (!target || !target.id || !target.id.startsWith('account-')) return;
-      if (target.id === 'account-server-url') {
-        ev.preventDefault();
-        root.querySelector('[data-action="account-save-server"]')?.click();
-      } else if (target.id === 'account-redeem-code') {
+      if (target.id === 'account-redeem-code') {
         ev.preventDefault();
         root.querySelector('[data-action="account-redeem"]')?.click();
       } else if (target.id === 'account-grant-code') {
@@ -119,7 +113,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
     if (!root) return;
     bindLiveHandlers(root);
     const read = id => root.querySelector(`#${id}`)?.value;
-    const s = read('account-server-url'); if (s !== undefined) ui.draft.serverBaseUrl = s.trim();
     const e = read('account-email'); if (e !== undefined) ui.draft.email = e.trim();
     const p = read('account-password'); if (p !== undefined) ui.draft.password = p;
     const cp = read('account-confirm-password'); if (cp !== undefined) ui.draft.confirmPassword = cp;
@@ -176,9 +169,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
   async function refresh({ loadDevices = true } = {}) {
     if (!api?.accountStatus) return null;
     ui.status = await api.accountStatus();
-    if (!ui.draft.serverBaseUrl && ui.status?.serverBaseUrl) {
-      ui.draft.serverBaseUrl = ui.status.serverBaseUrl;
-    }
     if (ui.status?.configured && api.accountHealth) {
       ui.health = await api.accountHealth().catch(() => ({ configured: true, online: false }));
     } else {
@@ -242,30 +232,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
     return wasAuthenticated !== status.authenticated;
   }
 
-  function renderAdvancedServerDrawer(st, disabled) {
-    const serverVal = escape(ui.draft.serverBaseUrl || st.serverBaseUrl || '');
-    const sourceBadge = st.configured
-      ? (st.serverSource === 'bundled' ? '官方内置服务' : escape(st.serverBaseUrl))
-      : '未连接（纯本地离线）';
-    return `
-      <details class="account-advanced-drawer">
-        <summary>
-          <span>高级设置：账号服务连接与离线切换</span>
-          <span class="badge ${st.configured ? 'pass' : ''}">${sourceBadge}</span>
-        </summary>
-        <div class="account-advanced-body">
-          <div class="account-server-row">
-            <input id="account-server-url" type="url" value="${serverVal}" placeholder="例如 https://auth.your-domain.com 或 http://127.0.0.1:8787" spellcheck="false" autocomplete="off" ${disabled} />
-            <button type="button" class="button small" data-action="account-save-server" ${disabled}>保存地址</button>
-            <button type="button" class="button secondary small" data-action="account-fill-local" ${disabled}>连本机开发服</button>
-            ${st.configured ? `<button type="button" class="button quiet small" data-action="account-clear-server" ${disabled}>切回纯离线</button>` : ''}
-          </div>
-          <p class="hint">正式发布版会预置官网账号服务地址，普通用户无需填写；本栏仅用于本地联调或私有化部署切换。</p>
-        </div>
-      </details>
-    `;
-  }
-
   function render() {
     setTimeout(() => {
       const modalRoot = document.getElementById('modal-root');
@@ -288,16 +254,15 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
           <div class="account-brand-head">
             <span class="account-brand-mark">DT</span>
             <div>
-              <strong>导演台剧场 · 统一云端账号</strong>
-              <small>当前处于纯本地离线模式，所有项目与创作文件完全保留在本机。</small>
+              <strong>当前安装未启用云端账号</strong>
+              <small>这一版统一使用“电脑识别码 + 本机授权码”，不需要注册或登录账号。</small>
             </div>
           </div>
-          <p class="account-desc">连接官网账号服务后，即可使用真实邮箱验证码注册/登录、官网一键回跳授权、兑换码开通会员与跨电脑设备管理。</p>
+          <p class="account-desc">请到「会员与授权」复制识别码，把识别码发给管理员。收到激活码或 .dtlicense 文件后直接激活即可。</p>
           <div class="account-offline-actions">
-            <button type="button" class="button" data-action="account-fill-local" ${disabled}>连接本机官网账号服务（联调）</button>
+            <button type="button" class="button" data-action="open-membership">前往会员与授权</button>
           </div>
         </section>
-        ${renderAdvancedServerDrawer(st, disabled)}
       </div>`;
     }
 
@@ -313,7 +278,7 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
       const strength = evaluatePasswordStrength(ui.draft.password);
 
       const serverWarn = health && health.online === false
-        ? `<p class="membership-note danger">暂未连接到账号服务（${escape(st.serverBaseUrl)}）。请确认服务端已启动，或在下方「高级设置」检查服务地址。</p>`
+        ? `<p class="membership-note danger">账号服务暂时无法连接（${escape(st.serverBaseUrl)}）。请检查网络后重试，或使用「会员与授权」中的本机授权码。</p>`
         : (health && health.online && !health.mailConfigured
           ? `<p class="membership-note">当前账号服务处于<strong>本机测试发信模式</strong>（尚未配置邮箱 SMTP / Resend 密钥），验证码会输出到服务端控制台；正式上线配置真实发信邮箱后将直发用户收件箱。</p>`
           : '');
@@ -453,7 +418,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
           ` : ''}
         </section>
 
-        ${renderAdvancedServerDrawer(st, disabled)}
       </div>`;
     }
 
@@ -534,7 +498,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
         </div>
       </details>
 
-      ${renderAdvancedServerDrawer(st, disabled)}
     </div>`;
   }
 
@@ -569,41 +532,6 @@ window.createAccountUI = function ({ api, escape, onUpdated, showToast }) {
       if (action === 'account-refresh-captcha') {
         await loadCaptcha({ silent: false });
         await onUpdated(false);
-        return true;
-      }
-      if (action === 'account-fill-local') {
-        ui.busy = 'server';
-        await onUpdated(false);
-        ui.draft.serverBaseUrl = 'http://127.0.0.1:8787';
-        ui.status = await api.accountConfigureServer('http://127.0.0.1:8787');
-        ui.notice = '已连接本机官网账号服务（http://127.0.0.1:8787）。';
-        await refresh({ loadDevices: true });
-        await onUpdated(true);
-        showToast(ui.notice);
-        return true;
-      }
-      if (action === 'account-save-server') {
-        ui.busy = 'server';
-        await onUpdated(false);
-        ui.status = await api.accountConfigureServer(ui.draft.serverBaseUrl);
-        ui.captcha = { id: '', imageDataUrl: '' };
-        ui.notice = ui.status.configured ? `已连接账号服务：${ui.status.serverBaseUrl}` : '已切换为纯本地离线模式。';
-        await refresh({ loadDevices: true });
-        await onUpdated(true);
-        showToast(ui.notice);
-        return true;
-      }
-      if (action === 'account-clear-server') {
-        ui.busy = 'server';
-        await onUpdated(false);
-        ui.draft.serverBaseUrl = '';
-        ui.status = await api.accountConfigureServer('');
-        ui.devices = [];
-        ui.health = null;
-        ui.captcha = { id: '', imageDataUrl: '' };
-        ui.notice = '已切回纯本地离线模式。';
-        await onUpdated(true);
-        showToast(ui.notice);
         return true;
       }
       if (action === 'account-send-code') {

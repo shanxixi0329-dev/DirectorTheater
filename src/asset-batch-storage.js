@@ -39,23 +39,7 @@ async function checked(file, expected) {
   if (!expected || sha256(bytes) !== expected) throw Error('文件指纹不符：' + path.basename(file));
   return bytes;
 }
-// Only the OS-managed writer lock lives in SQLite. All production state is portable JSON.
-// A process exit releases the lock, including a hard exit during a provider request.
-// Keep lock handles reachable even while a driver is waiting on an unreferenced promise.
-const heldWriterLocks = new Set();
-async function exclusive(directory, name, action) {
-  const {DatabaseSync} = require('node:sqlite');
-  const db = new DatabaseSync(path.join(directory, name));
-  try {
-    try { db.exec('BEGIN IMMEDIATE'); }
-    catch (error) { if (error.errcode === 5 || error.errcode === 6) throw Object.assign(Error('其他窗口或进程正在操作此目录'), {code:'BATCH_BUSY'}); throw error; }
-    heldWriterLocks.add(db);
-    return await action();
-  } finally {
-    db.close();
-    heldWriterLocks.delete(db);
-  }
-}
+const { exclusive } = require('./writer-lock');
 async function createBatch(project, id, raw, options) {
   const dest = batchDir(project, id), queue = normalizeQueue(raw);
   if (!options.model || !queue.jobs.length) throw Error('需要批次模型和至少一项任务');
@@ -159,6 +143,12 @@ async function identical(file, hash, allowedPriorHash = '') {
 async function publish(batch, ids, root) {
   await fs.mkdir(root,{recursive:true});
   return exclusive(root,'.director-publish.sqlite', async ()=>{
+    // Windows may report ENOENT for a child of a regular file. Validate the
+    // receipt directory explicitly before copying any image.
+    const receipts = path.join(batch.dir, 'published');
+    await fs.mkdir(receipts, {recursive:true});
+    const stat = await fs.lstat(receipts);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('回执目录不可用，已停止归档。');
     const pending = [];
     for (const id of ids) {
       const card = batch.cards.get(id), job = batch.jobs.get(id);

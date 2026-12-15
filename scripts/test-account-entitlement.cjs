@@ -9,7 +9,7 @@ const os = require('node:os');
 
 const { signLeasePayload, verifyLeaseToken } = require('../src/account-core');
 const { resolveEntitlements, checkQuotaAllowance } = require('../src/entitlement-core');
-const { createAccountService } = require('../src/account-service');
+const { createAccountService, isLocalServerUrl, isSecureServerUrl } = require('../src/account-service');
 
 function generateTestKeyPair() {
   return crypto.generateKeyPairSync('rsa', {
@@ -78,6 +78,35 @@ test('entitlement-core resolves role capabilities and enforces quota limits', ()
   });
   assert.equal(checkQuotaAllowance(active, { kind: 'tokens', amount: 400 }).allowed, true);
   assert.equal(checkQuotaAllowance(active, { kind: 'tokens', amount: 1000 }).allowed, false);
+});
+
+test('packaged builds ignore stale localhost account settings and require a deployed HTTPS service', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'dt-account-production-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  await fs.writeFile(path.join(tmp, 'account-config.json'), JSON.stringify({ serverBaseUrl: 'http://127.0.0.1:8787' }), 'utf8');
+  const bundledFile = path.join(tmp, 'account-server.json');
+  await fs.writeFile(bundledFile, JSON.stringify({ defaultServerBaseUrl: 'http://localhost:8787' }), 'utf8');
+  const svc = createAccountService({
+    userData: () => tmp,
+    getMachineCode: () => 'DT-ABCDEF-123456-ABCDEF-123456',
+    getPublicKeys: () => [],
+    bundledConfigPath: bundledFile,
+    allowLocalServer: false
+  });
+  assert.equal(isLocalServerUrl('http://127.0.0.1:8787'), true);
+  assert.equal(isLocalServerUrl('http://127.0.0.2:8787'), true);
+  assert.equal(isLocalServerUrl('http://localhost.:8787'), true);
+  assert.equal(isLocalServerUrl('https://auth.example.com'), false);
+  assert.equal(isSecureServerUrl('https://auth.example.com'), true);
+  assert.equal(isSecureServerUrl('http://auth.example.com'), false);
+  const offline = await svc.status();
+  assert.equal(offline.configured, false);
+  assert.equal(offline.mode, 'local-offline');
+  await assert.rejects(() => svc.configureServer('http://127.0.0.1:8787'), /HTTPS/);
+  await assert.rejects(() => svc.configureServer('http://auth.example.com'), /HTTPS/);
+  const online = await svc.configureServer('https://auth.example.com');
+  assert.equal(online.configured, true);
+  assert.equal(online.serverBaseUrl, 'https://auth.example.com');
 });
 
 test('account-service refuses fake login when unconfigured, and executes real HTTP login + encrypted token storage + lease refresh + logout when configured', async () => {

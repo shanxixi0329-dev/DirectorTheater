@@ -700,7 +700,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
   const apiBatchEvents = [];
   return {
     preview, previewScript, test, executePrompt, runBatch,
-    configOf,
+    configOf, completeProjectRequest, requirementBlock,
     isBusy: () => Boolean(controller),
     cancel: () => {
       if (!controller) return { ok: false, reason: '当前没有运行中的 API 批量任务。' };

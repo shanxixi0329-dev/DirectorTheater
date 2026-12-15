@@ -1,3 +1,4 @@
+const slots=require('./episode-slots');
 const crypto=require('crypto');
 const fs=require('fs/promises');
 const path=require('path');
@@ -7,7 +8,7 @@ const id=()=>crypto.randomUUID();
 const time=()=>new Date().toISOString();
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function shape(db){db.assets ||= [];db.relations ||= [];db.media ||= [];db.cues ||= [];db.rules ||= {};db.library ||= library;return db;}
-function range(input){const from=Number(input.from),to=Number(input.to);if(!Number.isInteger(from)||from<1||!Number.isInteger(to)||to<from)throw Error('请输入有效适用集数。');return {from,to};}
+function range(input){const from=Number(input.from),to=Number(input.to);if(!slots.validKey(from)||!slots.validKey(to)||to<from)throw Error('请输入有效适用集数。');return {from,to};}
 function required(input,keys){for(const key of keys)if(!String(input[key]??'').trim())throw Error('请填写完整信息与来源证据：'+key);}
 function currentDocuments(ep){const approved=role=>{const t=ep.tasks.find(t=>t.id===role);return t?.status==='approved'?t.versions.at(-1)?.content:'';};return {script:ep.documents.script?.content||'',shotlist:approved('shotlist')||ep.documents.shotlist?.content||'',prompt:approved('prompt')||ep.documents.storyboard?.content||''};}
 async function apply(db,ep,input,project){shape(db);
@@ -55,7 +56,7 @@ async function apply(db,ep,input,project){shape(db);
    const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${esc(project.title)}制作资料</title><style>body{font:15px/1.8 'Microsoft YaHei',sans-serif;margin:32px;background:#f4f3ee;color:#25352e}table{border-collapse:collapse;width:100%;margin:20px 0}td,th{border:1px solid #bbc4ba;padding:10px;text-align:left;white-space:pre-wrap}h2{margin-top:40px}input{padding:12px;width:60%}tr[hidden]{display:none}</style><h1>${esc(project.title)} · 制作资料</h1><p>完整静态正文。时间码为人工绑定的实测视频点位，文本检查不等于语义验收。</p><input id="search" placeholder="搜索人物、集数、证据或文案"><h2>资产全部版本</h2>${table(['名称','类型','集数','状态与服饰','确定性','依据'],db.assets.flatMap(a=>a.versions.map(v=>[a.name,a.kind,`${v.from}—${v.to}`,v.detail,v.certainty,v.evidence])))}<h2>人物关系</h2>${table(['人物','关系','人物','集数','确定性','依据'],db.relations.map(r=>[r.fromName,r.relation,r.toName,`${r.from}—${r.to}`,r.certainty,r.evidence]))}<h2>后期点位</h2>${table(['集','类型','文案','视频','实测起止秒','组/镜/组内秒','前镜/后镜','画面位置','依据','备注'],db.cues.map(c=>[c.episode,c.type,c.text,db.media.find(m=>m.id===c.mediaId)?.path,`${c.start}—${c.end}`,`${c.group}/${c.shot}/${c.offset}`,`${c.before}/${c.after}`,c.position,c.evidence,c.note]))}<h2>文本质检候选</h2>${table(['类别','级别','位置','问题','证据'],(ep.qa?.findings||[]).map(f=>[f.category,f.level,f.location,f.detail,f.evidence]))}<script>document.getElementById('search').oninput=function(){for(const row of document.querySelectorAll('tbody tr'))row.hidden=!row.textContent.toLowerCase().includes(this.value.toLowerCase())}</script></html>`;
    await fs.writeFile(path.join(dir,'制作资料.html'),html,'utf8');
    const tc=n=>{const ms=Math.round(n*1000);return `${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')},${String(ms%1000).padStart(3,'0')}`;};
-   for(const media of db.media){const cues=db.cues.filter(c=>c.mediaId===media.id).sort((a,b)=>a.start-b.start);if(cues.length)await fs.writeFile(path.join(dir,`第${media.episode}集-${media.id.slice(0,8)}.srt`),cues.map((c,i)=>`${i+1}\n${tc(c.start)} --> ${tc(c.end)}\n${c.text}\n`).join('\n'));}
+   for(const media of db.media){const cues=db.cues.filter(c=>c.mediaId===media.id).sort((a,b)=>a.start-b.start);if(cues.length)await fs.writeFile(path.join(dir,`第${slots.fileStem(project,media.episode)}-${media.id.slice(0,8)}.srt`),cues.map((c,i)=>`${i+1}\n${tc(c.start)} --> ${tc(c.end)}\n${c.text}\n`).join('\n'));}
    return {outputPath:dir};
  }
  default:return null;

@@ -208,16 +208,34 @@ test('查询阶段权限失效，解除挂起后沿用原任务号',async()=>{
   }),{resume:true});
   assert.equal(submits,1);assert.equal((await c.card('A')).state,'staged');
 });
-test('回执写入中断后，重试只补回执并保持归档文件时间戳',async()=>{
+test('回执目录不可用时停止归档，修复后可以重试',async()=>{
   const c=await context([job('A')]);await c.app.run(...c.args,provider());await c.app.accept(...c.args,'A');
   const receiptDir=path.join(c.dir,'published'),saved=receiptDir+'-fixture';
   await fs.rename(receiptDir,saved);await fs.writeFile(receiptDir,'模拟回执目录暂不可用');
   await assert.rejects(c.app.publish(...c.args,['A']));
   const target=path.join(c.project.projectPath,'06 资产/images/03 道具/样本A 第1集到第9集.png');
-  assert.deepEqual(await fs.readFile(target),image);const {mtimeMs}=await fs.stat(target);
+  await assert.rejects(fs.stat(target),{code:'ENOENT'});
   await fs.unlink(receiptDir);await fs.rename(saved,receiptDir);
-  await c.service().publish(...c.args,['A']);assert.equal((await fs.stat(target)).mtimeMs,mtimeMs);
+  await c.service().publish(...c.args,['A']);
+  assert.deepEqual(await fs.readFile(target),image);
   assert.equal((await read(path.join(receiptDir,'A.json'))).sha256,sha256(image));
+});
+test('归档图完成后回执写入中断，重试只补回执并保持图片时间戳',async t=>{
+  const c=await context([job('A')]);await c.app.run(...c.args,provider());await c.app.accept(...c.args,'A');
+  const receipt=path.join(c.dir,'published','A.json'),rename=fs.rename;
+  const fail=t.mock.method(fs,'rename',async(from,to)=>{
+    if(to===receipt)throw Object.assign(Error('写入回执被中断'),{code:'ENOSPC'});
+    return rename(from,to);
+  });
+  await assert.rejects(c.app.publish(...c.args,['A']),{code:'ENOSPC'});
+  fail.mock.restore();
+  const target=path.join(c.project.projectPath,'06 资产/images/03 道具/样本A 第1集到第9集.png');
+  assert.deepEqual(await fs.readFile(target),image);
+  await assert.rejects(fs.stat(receipt),{code:'ENOENT'});
+  const {mtimeMs}=await fs.stat(target);
+  await c.service().publish(...c.args,['A']);
+  assert.equal((await fs.stat(target)).mtimeMs,mtimeMs);
+  assert.equal((await read(receipt)).sha256,sha256(image));
 });
 test('子图等待供应端期间母板被替换，取回的旧版本标记待重拍',async()=>{
   const c=await context([job('A'),job('B',['A'])]);
