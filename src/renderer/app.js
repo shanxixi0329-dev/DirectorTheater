@@ -943,6 +943,28 @@ async function activateEpisode(number, { preferKnownFiles = false, preferredSour
   }
 }
 
+async function restoreEmptyEditorDocuments() {
+  const project = state.project;
+  if (!project) return false;
+  const kinds = ['outline', 'script', 'shotlist', 'storyboard'];
+  const missing = kinds.filter(kind => !state.documentDirty[kind] && !String(project[kind]?.content || '').trim());
+  if (!missing.length) return false;
+  const revision = state.documentEditRevision || 0;
+  const context = window.DirectorEpisodeReadContext(project, project.currentEpisode);
+  context.preferKnownFiles = true;
+  const documents = await window.directorApi.loadEpisodeDocuments(context, project.currentEpisode);
+  if (state.project !== project || (state.documentEditRevision || 0) !== revision) return false;
+  let restored = false;
+  for (const kind of missing) {
+    if (documents[kind]) {
+      applyOpenedDocument(kind, documents[kind]);
+      restored = true;
+    }
+  }
+  if (restored) syncActiveEpisode();
+  return restored;
+}
+
 function dirtyDocumentKinds() {
   return Object.entries(state.documentDirty || {}).filter(([, dirty]) => dirty).map(([kind]) => kind);
 }
@@ -1679,7 +1701,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.22')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.23')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
@@ -4880,7 +4902,11 @@ async function handleAppClick(event) {
       const pending = reviewRead;
       if (!await pending.ready || state.project !== pending.project || reviewRead) return;
     }
-    state.view = nextView === 'editor' ? state.editorView : nextView;
+    const targetView = nextView === 'editor' ? state.editorView : nextView;
+    if (['outline', 'script', 'shotlist', 'storyboard'].includes(targetView)) {
+      await restoreEmptyEditorDocuments();
+    }
+    state.view = targetView;
     if (['outline', 'script', 'shotlist', 'storyboard'].includes(state.view)) state.editorView = state.view;
     render();
     if (state.view === 'project') void refreshSourceFiles();

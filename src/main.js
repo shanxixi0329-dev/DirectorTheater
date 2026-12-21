@@ -200,7 +200,25 @@ const projectWrites = require('./project-write-queue').createProjectWriteQueue({
     if (event.status === 'saved') broadcastWorkspace('workspace:changed', { type: 'project', projectPath: event.projectPath });
   }
 });
-const { createProjectSessionCache, recentProject, relocateProjectReferences } = require('./project-session-cache');
+const { createProjectSessionCache, recentProject, relocateProjectReferences, projectTitleForSelectedFolder, reconcileProjectIndex } = require('./project-session-cache');
+
+function projectFilesStayInSelectedRoot(project, projectPath) {
+  if (!project || !projectPath) return true;
+  const folders = makeFolderMap(projectPath);
+  const collections = [
+    [project.source?.files, folders.source],
+    [project.availableFiles?.outline, folders.outline],
+    [project.availableFiles?.script, folders.script],
+    [project.availableFiles?.storyboard, folders.storyboard],
+    [project.availableFiles?.seedance, folders.seedance]
+  ];
+  return collections.every(([files, folder]) => !Array.isArray(files) || files.every(file => {
+    if (!file?.path) return true;
+    const relative = path.relative(path.resolve(folder), path.resolve(file.path));
+    return relative && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  }));
+}
+
 const projectSessions = createProjectSessionCache({ key: normalizedPath,
   signature: async projectPath => {
     for (const file of [path.join(projectPath, '.ai-director', 'project.json'), path.join(projectPath, 'project.json')]) {
@@ -212,7 +230,8 @@ const projectSessions = createProjectSessionCache({ key: normalizedPath,
   read: projectPath => {
     const existing = store.projects.find(project => normalizedPath(project.projectPath) === normalizedPath(projectPath));
     const indexed = Array.isArray(existing?.source?.files) && existing?.availableFiles
-      && ['outline', 'script', 'storyboard', 'seedance'].every(kind => Array.isArray(existing.availableFiles[kind]));
+      && ['outline', 'script', 'storyboard', 'seedance'].every(kind => Array.isArray(existing.availableFiles[kind]))
+      && projectFilesStayInSelectedRoot(existing, projectPath);
     return adoptProjectFolder(projectPath, { scan: !indexed });
   }
 });
@@ -994,6 +1013,9 @@ async function initStore() {
   projectStore = require('./project-store').createProjectStore({ filePath: storePath, writeAtomic: writeFileAtomically });
   store = await projectStore.load();
   for (const project of store.projects || []) stripEpisodeDocumentText(project);
+  const reconciled = reconcileProjectIndex(store.projects);
+  store.projects = reconciled.projects;
+  if (reconciled.changed) await persistStore();
 }
 
 const membershipProtectedChannels = new Set([
@@ -1715,9 +1737,7 @@ async function loadEpisodeDocuments(project, episodeNumber, shotsOnly = false) {
   if (project.preferKnownFiles === true) {
     const registered = store.projects.find(item => normalizedPath(item.projectPath) === normalizedPath(project.projectPath));
     const folderKinds = { outline: 'outline', script: 'script', shotlist: 'storyboard', storyboard: 'seedance' };
-    const readKnown = async kind => {
-      const files = registered?.availableFiles?.[folderKinds[kind]];
-      if (!Array.isArray(files)) return null;
+    const readMatch = async (files, kind) => {
       const selected = episodeSlots.episodeByKey(project, episodeNumber)?.activeFiles?.[kind];
       const match = chooseEpisodeFile(files, project, kind, episodeNumber)
         || (kind === 'outline' ? files.find(file => file.path === selectedPathForOutline(project, episodeNumber)) || (files.length === 1 && isSharedOutlineFile(files[0].path) ? files[0] : null)
@@ -1725,6 +1745,21 @@ async function loadEpisodeDocuments(project, episodeNumber, shotsOnly = false) {
       if (!match || !fileIsInsideDirectory(match.path, folders[folderKinds[kind]]) || !fileMatchesDocumentFormat(match.path, documentFormatForKind(project, kind))) return null;
       try { return await episodeDocumentCache.read(match.path); }
       catch { return null; }
+    };
+    const readKnown = async kind => {
+      const known = registered?.availableFiles?.[folderKinds[kind]];
+      if (Array.isArray(known)) {
+        const document = await readMatch(known, kind);
+        if (document) return document;
+      }
+      // The project index can contain paths from before a folder was copied
+      // or renamed. Once a known path misses, enumerate the selected folder
+      // so the editor never turns blank just because the index is stale.
+      const format = documentFormatForKind(project, kind);
+      const live = await episodeFileIndex.list(folders[folderKinds[kind]], {
+        extensions: new Set(format === 'md' ? ['.md', '.markdown'] : [extensionForDocumentFormat(format)])
+      });
+      return readMatch(live, kind);
     };
     const [outline, script, shotlist, storyboard] = await Promise.all(['outline', 'script', 'shotlist', 'storyboard'].map(readKnown));
     return { episodeNumber: Number(episodeNumber), outline, script, shotlist, storyboard };
@@ -1818,14 +1853,27 @@ async function runDocumentFormatSmokeChecks(project) {
 
 async function adoptProjectFolder(projectPath, { scan = true } = {}) {
   const selectedProjectPath = path.resolve(projectPath);
-  const title = path.basename(selectedProjectPath);
+  const folderTitle = path.basename(selectedProjectPath);
   const existing = store.projects.find(item => normalizedPath(item.projectPath) === normalizedPath(selectedProjectPath));
-  const candidate = { ...existing, projectPath: selectedProjectPath, title: existing?.title || title };
+  const candidate = { ...existing, projectPath: selectedProjectPath, title: existing?.title || folderTitle };
   const hydrated = await hydrateProject(candidate);
-  const project = { ...createProject({ title, projectPath: selectedProjectPath }), ...hydrated, projectPath: selectedProjectPath, folders: makeFolderMap(selectedProjectPath) };
+  const title = projectTitleForSelectedFolder(hydrated.title, selectedProjectPath) || folderTitle;
+  const shouldPersistTitleFix = Boolean(hydrated.title && title !== hydrated.title
+    && projectDiskSnapshots.has(normalizedPath(selectedProjectPath)));
+  let project = { ...createProject({ title, projectPath: selectedProjectPath }), ...hydrated, projectPath: selectedProjectPath, folders: makeFolderMap(selectedProjectPath) };
   if (!project.id) project.id = uid();
-  project.title = hydrated.title || title;
+  project.title = title;
   if (scan) await scanProjectFolder(project);
+  if (shouldPersistTitleFix) {
+    try {
+      project = (await writeProject(project, { ensureFolders: false, updateTimestamp: false })).committed;
+    } catch (error) {
+      runtimeSupport.record('project-title-repair-error', { projectPath: selectedProjectPath, message: error.message });
+      broadcastWorkspace('projects:notice', {
+        projectPath: selectedProjectPath, level: 'warning', message: `已按当前文件夹显示项目名称，但旧项目资料暂未写回：${error.message}`
+      });
+    }
+  }
   return project;
 }
 
@@ -1896,7 +1944,8 @@ async function openProjectFolder(projectPath) {
   const existingIndex = store.projects.findIndex((item) => normalizedPath(item.projectPath) === normalizedPath(project.projectPath));
   if (existingIndex >= 0) store.projects[existingIndex] = project;
   else store.projects.push(project);
-  if (!registered || registered.id !== project.id) await persistStore();
+  const indexChanged = !registered || registered.id !== project.id || registered.title !== project.title;
+  if (indexChanged) await persistStore();
   return registered ? withLiveSourceFiles(project) : project;
 }
 
