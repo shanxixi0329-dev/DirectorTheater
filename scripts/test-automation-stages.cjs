@@ -79,7 +79,19 @@ test('legacy multi-selection stops after each phase, re-reads edits and never em
 test('later missing source preserves completed episodes, resumes after restart and honours explicit source binding',async t=>{
   const {project,calls,service,write,file,read}=await fixture(t);
   await write('00 小说原文/1集.txt','首章原文。');
-  const failed=await service().run(project,{stage:'script',start:1,end:2});
+  const range={stage:'script',start:1,end:2};
+  await write('00 小说原文/2集.txt','   ');
+  assert.match((await service().preview(project,{...range,coverageOnly:true})).message,/第 2 集缺少原文/);
+  for (const stage of ['script','outline'])
+    await assert.rejects(service().run(project,{...range,stage}),/第 2 集缺少原文/);
+  assert.equal(calls.length,0);
+  assert.equal(await service().load(project),null);
+  await write('00 小说原文/2集.txt','次章原文。');
+  const failed=await service({completeEpisode:async (_,req)=>{
+    calls.push([req.kind,req.episodeNumber]);
+    await fs.unlink(file('00 小说原文/2集.txt'));
+    return {content:script(1)};
+  }}).run(project,range);
   assert.equal(failed.status,'failed');
   assert.equal(failed.episode,2);
   assert.equal(failed.completed,1);
@@ -148,6 +160,7 @@ test('cancel and edits during a request leave the original intact and never star
   const {project,write,read,service}=await fixture(t);
   await write('00 小说原文/1集.txt','茶馆。');
   await write('03 剧本/1集.txt',script(1));
+  await write('00 小说原文/2集.txt','次日。');
   const input={stage:'script',start:1,end:2,mode:'regenerate'};
   const svc=service({completeEpisode:async()=>{svc.cancel();return {content:script(2)};}});
   assert.equal((await svc.run(project,input)).status,'paused');

@@ -1,9 +1,9 @@
 'use strict';
 window.createHtmlLibraryUI = function ({project,view,api,toast}) {
-  const labels={relationships:'人物关系网',assets:'素材可视化',post:'后期剪辑可视化',all:'其他 HTML 资料'};
+  const labels={relationships:'人物关系网',assets:'素材可视化',post:'后期剪辑可视化',other:'其他 HTML 资料'};
   const states=new Map();
   const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const category=()=>({'html-relationships':'relationships','html-assets':'assets','html-post':'post','html-other':'all'}[view()]||'all');
+  const category=()=>({'html-relationships':'relationships','html-assets':'assets','html-post':'post','html-other':'other'}[view()]||'other');
   function current() {
     const p=project();if(!p)return null;
     if(!states.has(p.projectPath)) {
@@ -11,10 +11,12 @@ window.createHtmlLibraryUI = function ({project,view,api,toast}) {
       try {preferences={...preferences,...JSON.parse(localStorage.getItem('director-html:'+p.projectPath)||'{}')};}catch{}
       states.set(p.projectPath,{...preferences,files:null,pending:null,error:'',filter:'',at:0});
     }
-    return states.get(p.projectPath);
+    const state=states.get(p.projectPath);
+    if(state.category!==category()){state.category=category();state.filter='';}
+    return state;
   }
   function remember(s) {try{localStorage.setItem('director-html:'+project().projectPath,JSON.stringify({selected:s.selected,extra:s.extra}));}catch{}}
-  function filesFor(s) {return (s.files||[]).filter(file=>category()==='all'||file.category===category());}
+  function filesFor(s) {return (s.files||[]).filter(file=>file.category===category());}
   function selected(s) {
     const files=filesFor(s);
     return files.find(file=>file.path===s.selected[category()]) || files.find(file=>!/入口|index/i.test(file.name)) || files[0];
@@ -71,7 +73,7 @@ window.createHtmlLibraryUI = function ({project,view,api,toast}) {
       else if(name==='html-reload')patchPreview(s,true);
       else if(name==='html-fullscreen'){const panel=document.querySelector('.html-preview');if(panel){const expanded=panel.classList.toggle('html-expanded');showFiles(false);button.textContent=expanded?'退出专注':'专注预览';button.setAttribute('aria-pressed',String(expanded));}}
       else if(name==='html-choose') {
-        const file=await api.htmlChoose(p,category()==='all'?null:category());if(!file||project()?.projectPath!==p.projectPath)return true;
+        const file=await api.htmlChoose(p,category());if(!file||project()?.projectPath!==p.projectPath)return true;
         s.extra=s.extra.filter(entry=>entry.path!==file.path);s.extra.push({path:file.path,category:file.category});
         s.files=(s.files||[]).filter(entry=>entry.path!==file.path);s.files.push(file);s.selected[category()]=file.path;remember(s);patchList(s);patchPreview(s);showFiles(false);
       }

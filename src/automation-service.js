@@ -73,8 +73,21 @@ function createAutomationService({readDocument,readTemplate,quality,publishDocum
     if (!opt.sourcePath) return null;
     return splitNovel(await readDocument(opt.sourcePath),opt.chaptersPerEpisode,opt.firstEpisode);
   }
+  async function sourceCoverage(project,numbers,book) {
+    if (!numbers.length) return '没有可处理的集数。';
+    const missing=[];
+    for (const n of numbers) {
+      const found=book ? book.episodes.find(x=>x.number===slots.baseNumber(n))?.content?.trim()
+        : await selectFile(project,'source',n);
+      if (!found) missing.push(slots.label(project,n));
+    }
+    if (!missing.length) return '';
+    return '第 '+missing.join('、')+' 集缺少原文。'+(book?'所选集数超出拆集结果，请预览拆集后调整范围。':'请补齐非空原文或调整范围。');
+  }
+
   async function preview(project,input) {
     const opt=options(input), book=await readBook(opt);
+    if (input?.coverageOnly) return {message:await sourceCoverage(project,plan.numbers(project,opt,opt.stages[0]),book)};
     const episodes=[];
     for(const number of plan.numbers(project,opt,'script')) {
       const part=book?.episodes.find(item=>item.number===slots.baseNumber(number));
@@ -372,8 +385,10 @@ function createAutomationService({readDocument,readTemplate,quality,publishDocum
       const numbers=plan.numbers(project,opt,stage),label=plan.byId[stage].label;
       if(!numbers.length)throw Error('没有可处理的集数。');
       const book=opt.sourcePath && ['outline','script'].includes(stage)?await readBook(opt):null;
-      if(book && numbers.some(n=>!book.episodes.some(x=>x.number===slots.baseNumber(n))))
-        throw Error('所选集数超出拆集结果，请预览拆集后调整范围。');
+      if (['outline','script'].includes(stage)) {
+        const problem=await sourceCoverage(project,numbers,book);
+        if (problem) throw Error(problem);
+      }
       job={schema:2,id:crypto.randomUUID(),signature,stage,nextStage,numbers,options:opt,bindings:{},
         records:old?.schema===2?old.records:{},logs:[],startedAt:new Date().toISOString(),status:'running',
         redo:opt.mode==='regenerate'?[...numbers]:resume&&old.stage===stage?(old.redo||[]):[],

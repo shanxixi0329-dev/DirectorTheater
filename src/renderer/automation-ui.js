@@ -33,7 +33,7 @@ window.createAutomationUI = function ({project,api,render,toast,save,refresh,can
   }
   function statusHTML(s) {
     const job=sameScope(s)?s.job:null;
-    const status={running:'正在制作',paused:'已暂停',failed:'需要重试',done:'本步已完成',
+    const status=(!s.busy && s.coverage && e(s.coverage)) || {running:'正在制作',paused:'已暂停',failed:'需要重试',done:'本步已完成',
       'awaiting-review':'待核对本步成果','needs-review':'等待处理检查问题'}[job?.status]||'准备就绪';
     const step=plan.byId[s.draft.stage],numbers=job?.numbers||[];
     const records=numbers.slice(0,(job?.completed||0)+1).map(n=>[n,job.records?.[`${n}:${step.id}`]])
@@ -153,7 +153,27 @@ window.createAutomationUI = function ({project,api,render,toast,save,refresh,can
     s.visuals=await api.automationVisuals(p);
     if(project()?.projectPath===p.projectPath){const element=document.getElementById('flow-library');if(element)element.innerHTML=libraryHTML(s);}
   }
-  async function load() {const p=project(),s=current();if(!p||s.loaded||s.loading)return;s.loading=true;try{const job=await api.automationLoad(p);if(!s.busy)s.job=job;s.loaded=true;if(project()?.projectPath===p.projectPath)patchStatus(s);}catch(err){s.error=err.message;if(project()?.projectPath===p.projectPath)patchStatus(s);}finally{s.loading=false;}}
+  let timer, request=0;
+  function checkSources(s) {
+    clearTimeout(timer);
+    const token=++request,p=project(),panel=document.getElementById('flow-status');
+    if (!panel || !s) return;
+    const update=message=>{
+      s.coverage=message;
+      patchStatus(s);
+      for(const button of document.querySelectorAll('[data-action="flow-run"],[data-action="flow-regenerate"]'))
+        button.disabled=!!message||s.busy||!canEdit();
+    };
+    if (s.busy || !['outline','script'].includes(s.draft.stage)) return update('');
+    update('正在核对所选集数的原文…');
+    timer=setTimeout(async()=>{
+      let message;
+      try {({message}=await api.automationPreview(p,{...s.draft,coverageOnly:true}));}
+      catch(error){message=error.message||'原文核对失败';}
+      if(token===request && panel.isConnected && current()===s) update(message);
+    },180);
+  }
+  async function load() {const p=project(),s=current();checkSources(s);if(!p||s.loaded||s.loading)return;s.loading=true;try{const job=await api.automationLoad(p);if(!s.busy)s.job=job;s.loaded=true;if(project()?.projectPath===p.projectPath)patchStatus(s);}catch(err){s.error=err.message;if(project()?.projectPath===p.projectPath)patchStatus(s);}finally{s.loading=false;}}
   function changed(event) {
     const t=event.target,s=current();if(!s)return;
     if(t.dataset.flowSetting) {const [area,key,id]=t.dataset.flowSetting.split('.');if(id){const set=new Set(s[area][key]);t.checked?set.add(id):set.delete(id);s[area][key]=[...set];}else s[area][key]=t.type==='checkbox'?t.checked:t.type==='number'?Number(t.value):t.value;
@@ -162,7 +182,7 @@ window.createAutomationUI = function ({project,api,render,toast,save,refresh,can
       s.preview=null;
       const preview=document.getElementById('flow-preview');if(preview)preview.innerHTML='';
       const scope=document.getElementById('flow-scope');if(scope)scope.textContent=scopeText(s.draft);
-      patchStatus(s);
+      checkSources(s);
     }
     if(t.dataset.flowStage && t.checked && t.dataset.flowStage!==s.draft.stage){
       const instructions={...s.draft.instructions,[s.draft.stage]:s.draft.instruction||''};
@@ -200,7 +220,7 @@ window.createAutomationUI = function ({project,api,render,toast,save,refresh,can
         else openLibrary('assets');
       }
       else if(name==='flow-run'||name==='flow-regenerate') {
-        if(s.busy||s.qualityBusy)return true;
+        if(s.busy||s.qualityBusy||s.coverage)return true;
         const d=structuredClone(s.draft),step=plan.byId[d.stage];
         if(step.series && p.episodes?.length){
           const numbers=plan.numbers(p,d,d.stage);

@@ -1093,6 +1093,7 @@ window.directorApi.onEpisodeStep?.(direction => {
 });
 
 function showToast(message) {
+  toast.dataset.view = state.view;
   toast.textContent = message;
   toast.dataset.tone = window.DirectorUIMotion?.classifyToast?.(message) || 'info';
   toast.classList.add('show');
@@ -1453,7 +1454,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(window.directorRuntimeInfo?.patch || '0.1.24')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(window.directorRuntimeInfo?.patch || '0.1.25')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
@@ -1792,12 +1793,29 @@ function renderShotlistTableCell(value) {
 }
 
 function shotlistTablePreview(content) {
+  if (!content?.trim()) return '<article class="shotlist-table-reader"><div class="reader-empty">本集暂无 MD 分镜，可切换文件格式或点击“编辑”新建。</div></article>';
   const tables = window.ShotlistDuration?.parseTables(content) || [];
   if (!tables.length) {
     return `<article class="shotlist-table-reader"><div class="reader-empty"><div><strong>当前 MD 没有识别到标准分镜表格</strong><p>请切换到“编辑”，确认第一行是表头、第二行是 Markdown 分隔线。</p></div></div></article>`;
   }
   const rendered = tables.map((table, tableIndex) => `<table class="shotlist-markdown-table" aria-label="分镜表${tableIndex + 1}"><thead><tr>${table.headers.map((cell) => `<th scope="col">${renderShotlistTableCell(cell)}</th>`).join('')}</tr></thead><tbody>${table.rows.map((row) => `<tr>${row.map((cell) => `<td>${renderShotlistTableCell(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('');
   return `<article class="shotlist-table-reader">${rendered}</article>`;
+}
+
+let shotlistEntry = '';
+function resolveShotlistReader() {
+  const p = state.project;
+  const entry = state.view === 'shotlist' ? JSON.stringify([p.projectPath,p.currentEpisode]) : '';
+  if (entry === shotlistEntry) return;
+  shotlistEntry = entry;
+  if (!entry || state.documentDirty.shotlist || p.shotlist.content?.trim() || folderFilesForKind('shotlist').length) return;
+  for (const format of ['md','txt','docx']) {
+    const files = folderFilesForKind('shotlist',format).filter(f => Number(f.episodeNumber) || episodeNumberFromFileName(f.name || f.path));
+    if (!files.length) continue;
+    if (files.length > 1) return showToast('本集有多份分镜，请切换格式后选择文件。');
+    void switchDocumentFormat('shotlist',format,files[0]).catch(error => showToast(error.message));
+    break;
+  }
 }
 
 function renderShotlist() {
@@ -2241,8 +2259,7 @@ async function runScriptCheck({ silent = false, preserveViewport = false } = {})
   state.checkCache.script = currentScriptCheckFingerprint();
   syncActiveEpisode(['script']);
   updateCheckPanels();
-  const errors = state.project.script.checks.filter((item) => item.level === 'error').length;
-  if (!silent) showToast('本地检查完成：' + documentCheckHeadline('script') + '。');
+  if (!silent && state.view === 'script') showToast('剧本检查：' + documentCheckHeadline('script') + '。');
 }
 
 async function runCheck({ silent = false, preserveViewport = false } = {}) {
@@ -2258,10 +2275,10 @@ async function runCheck({ silent = false, preserveViewport = false } = {}) {
   state.project.storyboard.checks = filterConfirmedStoryboardChecks(checks);
   state.checkCache.storyboard = currentCheckFingerprint();
   if (activeEpisode() && state.project.storyboard.checks.length && state.project.storyboard.checks.every((item) => !['error', 'info'].includes(item.level))) activeEpisode().status = '质检通过';
+  if (activeEpisode()?.status === '质检通过' && state.project.storyboard.checks.some(item => ['error','info'].includes(item.level))) activeEpisode().status = '待质检';
   syncActiveEpisode(['storyboard']);
   updateCheckPanels();
-  const errors = state.project.storyboard.checks.filter((item) => item.level === 'error').length;
-  if (!silent) showToast(errors ? `检查完成：发现 ${errors} 个阻断问题。` : '检查完成：未发现阻断问题。');
+  if (!silent && state.view === 'storyboard') showToast('提示词检查：' + documentCheckHeadline('storyboard') + '。');
 }
 
 async function runShotlistCheck({ silent = false, preserveViewport = false } = {}) {
@@ -2279,7 +2296,7 @@ async function runShotlistCheck({ silent = false, preserveViewport = false } = {
   state.shotlistVerdict = verdict;
   state.checkCache.shotlist = currentShotlistCheckFingerprint();
   updateCheckPanels();
-  if (!silent) showToast(verdict.skipped ? '未执行检查：内容为空或所有检查项已关闭。' : verdict.problems.length ? `分镜检查发现 ${verdict.problems.length} 个结构问题。` : '所选分镜结构检查完成。');
+  if (!silent && state.view === 'shotlist') showToast(verdict.skipped ? '未执行检查：内容为空或所有检查项已关闭。' : verdict.problems.length ? `分镜检查发现 ${verdict.problems.length} 个结构问题。` : '所选分镜结构检查完成。');
 }
 
 function updateCheckPanels() {
@@ -2296,6 +2313,7 @@ function documentCheckHeadline(kind) {
   const errors = checks.filter(item => item.level === 'error').length;
   const warnings = checks.filter(item => item.level === 'warning').length;
   const incomplete = checks.some(item => item.level === 'info');
+  if (incomplete && checks.every(item => item.level === 'info')) return '检查未完成';
   return errors ? `${errors} 项不符合规则${incomplete ? ' · 部分未检查' : ''}` : warnings ? `${warnings} 项待核对${incomplete ? ' · 部分未检查' : ''}` : incomplete ? '部分项目未检查' : '所选规则未发现问题';
 }
 
@@ -2562,12 +2580,14 @@ async function openFolderDocument(kind, filePath) {
   showToast(`已从文件夹读取 ${document.name}`);
 }
 
-async function switchDocumentFormat(kind, nextFormat) {
+async function switchDocumentFormat(kind, nextFormat, automaticFile = null) {
+  const originalContext = viewportContextKey();
   if (!state.project || !Object.prototype.hasOwnProperty.call(documentFormatDefaults, kind)) return;
   const format = ['txt', 'md', 'docx'].includes(nextFormat) ? nextFormat : documentFormatDefaults[kind];
   const previousFormat = documentFormatForKind(kind);
   if (format === previousFormat) return;
   await documentSaveQueue.drain();
+  if (automaticFile && (originalContext !== viewportContextKey() || state.documentDirty[kind] || contentForKind(kind)?.trim())) return;
   if (state.documentDirty?.[kind]) {
     const shouldSave = await window.directorConfirm(`当前${documentKindLabel(kind)}有未保存修改。\n\n先按 ${documentFormatLabel(previousFormat)} 保存，再切换到 ${documentFormatLabel(format)}；取消则保持当前格式。`);
     if (!shouldSave) {
@@ -2587,7 +2607,7 @@ async function switchDocumentFormat(kind, nextFormat) {
   const previousPath = switchingProject.activeFiles?.[kind] || '';
   const previousStem = previousPath.split(/[\\/]/).at(-1)?.replace(/\.(?:txt|md|markdown|docx)$/i, '') || '';
   const files = folderFilesForKind(kind, format);
-  const preferred = files.find((file) => file.name?.replace(/\.(?:txt|md|markdown|docx)$/i, '') === previousStem) || files[0] || null;
+  const preferred = automaticFile || files.find((file) => file.name?.replace(/\.(?:txt|md|markdown|docx)$/i, '') === previousStem) || files[0] || null;
 
   let openedDocument = null;
   if (preferred) {
@@ -2597,6 +2617,7 @@ async function switchDocumentFormat(kind, nextFormat) {
       render();
       throw error;
     }
+    if (automaticFile && (originalContext !== viewportContextKey() || documentFormatForKind(kind) !== previousFormat)) return;
     if (state.project !== switchingProject || Number(state.project.currentEpisode) !== switchingEpisode || (state.documentEditRevision || 0) !== switchingRevision) {
       render();
       return showToast('读取期间页面或编辑内容发生变化，格式保持不变。');
@@ -3976,6 +3997,7 @@ document.addEventListener('compositionend', (event) => {
 });
 function render() {
   if(compositionActive){renderAfterComposition=true;return;}
+  if (toast.dataset.view !== state.view) toast.classList.remove('show');
   reviewUI.beforeRender();
   if (state.renderedContextKey && appRoot.querySelector('.shell') && state.pendingViewport?.key !== state.renderedContextKey) {
     rememberViewport(state.renderedContextKey, captureVisibleViewport());
@@ -3992,6 +4014,7 @@ function render() {
     && String(getPath(state.project, liveEditor.dataset.bind) || '').replace(/\r\n/g, '\n') === liveEditor.value;
   state.renderedContextKey = viewportContextKey();
   renderShell(pages[state.view](), { liveEditor: retainEditor ? liveEditor : null });
+  resolveShotlistReader();
   reviewUI.afterRender();
   workspaceUI.afterRender();
   assistantUI.afterRender();
