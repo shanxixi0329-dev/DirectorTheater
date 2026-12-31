@@ -810,7 +810,6 @@
         return;
       }
       if (actionName === 'asset-batch-save-settings') {
-        if (!editable()) return toast('会员已到期，当前只能阅读。');
         try {
           const saved = await api.imageConfigSave(ui.settingsDraft || {});
           ui.settingsDraft = { ...saved, openaiApiKey: '', clearOpenaiApiKey: false };
@@ -864,7 +863,6 @@
         return;
       }
       if (actionName === 'asset-batch-ai-auto') {
-        if (!editable()) return toast('当前为只读模式，请先在右上角「会员中心」激活会员。');
         ui.codex = { running: true, phase: 'magpie-detect', detail: '正在通过 Magpie / AI 网关读取本集剧本…', warning: '', runId: '', threadIds: [] };
         ui.error = '';
         rerender();
@@ -895,7 +893,6 @@
         return;
       }
       if (actionName === 'asset-batch-from-automation') {
-        if (!editable()) return toast('当前为只读模式，请先在右上角「会员中心」激活会员。');
         ui.busy = true; ui.error = ''; rerender();
         try {
           let queue = null;

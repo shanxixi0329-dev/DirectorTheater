@@ -1,7 +1,7 @@
 {
   "name": "director-theater",
-  "version": "0.1.23",
-  "description": "导演台剧场 - 带会员机制的本地剧本、分镜、提示词与素材工作台",
+  "version": "0.1.24",
+  "description": "导演台剧场 - 本地剧本、分镜、提示词与素材工作台",
   "main": "src/main.js",
   "build": {
     "appId": "com.director.theater",
@@ -16,7 +16,6 @@
     "files": [
       "src/**/*",
       "package.json",
-      "!src/**/*.dtlicense",
       "!src/templates/**",
       "!node_modules/chrome-devtools-mcp/**",
       "!node_modules/docx/dist/**",
@@ -61,6 +60,8 @@
   },
   "scripts": {
     "start": "electron .",
+    "verify:package": "node scripts/verify-package.cjs",
+    "verify:ui": "node scripts/verify-directortheater.cjs --ui",
     "check": "node scripts/check-all.cjs",
     "test": "node scripts/run-tests.cjs",
     "preflight": "node scripts/release-preflight.cjs",

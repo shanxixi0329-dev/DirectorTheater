@@ -104,17 +104,13 @@ kbd {
 :where([hidden]),
 .subpanel[hidden],
 .flow-panel[hidden],
-.portal-msg[hidden],
 .desktop-banner[hidden],
 .grant-box[hidden],
-.admin-workspace[hidden],
 .acct-grid[hidden],
 .p-field[hidden],
 .strength[hidden],
 .terms-row[hidden],
 .sub-switch[hidden],
-.auth-tabs[hidden],
-.portal-stack[hidden],
 .sha-box[hidden],
 .copy-field[hidden],
 .btn[hidden],
@@ -1072,83 +1068,6 @@ section[hidden] {
 /* ==========================================================================
    Page 3: Pricing, Windows Download & FAQ Sub-Views
    ========================================================================== */
-.pricing-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
-}
-
-.plan-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-6);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  transition: border-color var(--motion-state) var(--motion-ease-out);
-}
-
-.plan-card:hover {
-  border-color: var(--color-border-strong);
-}
-
-.plan-card.is-featured {
-  border-color: var(--color-accent);
-  box-shadow: var(--shadow-lg);
-}
-
-.plan-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.plan-name {
-  font-size: var(--text-sm);
-  font-weight: 800;
-  color: var(--color-text);
-}
-
-.plan-price {
-  font-size: 32px;
-  font-weight: 850;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-}
-
-.plan-price small {
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--color-text-muted);
-}
-
-.plan-list {
-  list-style: none;
-  padding: var(--space-0);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  flex: 1;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
-.plan-list li {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.plan-list li::before {
-  content: "✓";
-  font-weight: 800;
-  color: var(--color-accent);
-  flex-shrink: 0;
-}
 
 .guide-bar {
   margin-top: var(--space-4);
@@ -1167,11 +1086,6 @@ section[hidden] {
   font-size: var(--text-sm);
   color: var(--color-text);
   line-height: var(--leading-normal);
-}
-
-.purchase-contact {
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
 }
 
 /* Download Workbench */
@@ -1375,26 +1289,6 @@ section[hidden] {
 /* ==========================================================================
    Portal Surfaces — Auth, Account, Admin, Legal (Same Unified System)
    ========================================================================== */
-.portal-main {
-  padding-block: var(--space-8) var(--space-12);
-}
-
-.portal-card {
-  padding: var(--space-6);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.portal-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
 
 .inline-row {
   display: flex;
@@ -1417,32 +1311,6 @@ section[hidden] {
 }
 
 /* Auth Split Layout */
-.auth-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-  gap: var(--space-8);
-  align-items: start;
-}
-
-.auth-aside {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding-top: var(--space-2);
-}
-
-.auth-aside h1 {
-  font-size: var(--text-xl);
-  font-weight: 850;
-  line-height: var(--leading-snug);
-  letter-spacing: -0.03em;
-}
-
-.auth-aside > p {
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: var(--leading-relaxed);
-}
 
 .aside-list {
   display: flex;
@@ -1476,47 +1344,6 @@ section[hidden] {
 }
 
 /* Segmented Tabs inside Cards (Auth & Admin) */
-.auth-tabs,
-.admin-tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border-radius: var(--radius-md);
-  background-color: var(--color-surface-sunken);
-  border: 1px solid var(--color-border);
-}
-
-.auth-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.auth-tab {
-  min-height: var(--control-height-sm);
-  padding: var(--space-0) var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background-color: transparent;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  transition: background-color var(--motion-click) var(--motion-ease-out),
-    color var(--motion-click) var(--motion-ease-out),
-    border-color var(--motion-click) var(--motion-ease-out);
-}
-
-.auth-tab:hover {
-  color: var(--color-text);
-}
-
-.auth-tab.active {
-  background-color: var(--color-surface);
-  color: var(--color-text);
-  font-weight: 700;
-  border-color: var(--color-border);
-  box-shadow: var(--shadow-sm);
-}
 
 .sub-switch {
   display: flex;
@@ -1588,9 +1415,7 @@ section[hidden] {
 
 .p-field input,
 .p-select,
-.p-textarea,
-.admin-search,
-.admin-mail-input {
+.p-textarea{
   width: 100%;
   min-height: var(--control-height);
   padding: var(--space-2) var(--space-3);
@@ -1610,9 +1435,7 @@ section[hidden] {
 
 .p-field input:focus,
 .p-select:focus,
-.p-textarea:focus,
-.admin-search:focus,
-.admin-mail-input:focus {
+.p-textarea:focus{
   outline: none;
   border-color: var(--color-accent);
   box-shadow: var(--shadow-focus);
@@ -1754,33 +1577,6 @@ section[hidden] {
 }
 
 /* Status & Callout Banners */
-.portal-msg {
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface-sunken);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  color: var(--color-text);
-}
-
-.portal-msg.ok {
-  border-color: var(--color-accent-border);
-  background-color: var(--color-success-soft);
-  color: var(--color-success);
-}
-
-.portal-msg.warn {
-  border-color: var(--color-highlight);
-  background-color: var(--color-warn-soft);
-  color: var(--color-warn);
-}
-
-.portal-msg.err {
-  border-color: var(--color-danger);
-  background-color: var(--color-danger-soft);
-  color: var(--color-danger);
-}
 
 .desktop-banner,
 .grant-box {
@@ -1808,9 +1604,7 @@ section[hidden] {
 /* ==========================================================================
    Account & Admin Dashboard Surfaces
    ========================================================================== */
-.acct-grid,
-.admin-wrap,
-.admin-workspace {
+.acct-grid{
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -1883,12 +1677,6 @@ section[hidden] {
   gap: var(--space-4);
 }
 
-.admin-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
-}
-
 .stat-tile {
   padding: var(--space-5);
   border-radius: var(--radius-md);
@@ -1927,35 +1715,10 @@ section[hidden] {
   transition: transform var(--motion-reorder) var(--motion-ease-expand);
 }
 
-.acct-two,
-.admin-unlock-grid {
+.acct-two{
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-5);
-}
-
-.purchase-box {
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface-sunken);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.purchase-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.purchase-note {
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  color: var(--color-text-secondary);
 }
 
 .dev-list {
@@ -2015,74 +1778,12 @@ section[hidden] {
 }
 
 /* Admin Specific Tables & Forms */
-.admin-form-row {
-  display: grid;
-  grid-template-columns: 180px 100px 140px minmax(0, 1fr) auto;
-  gap: var(--space-3);
-  align-items: end;
-}
-
-.admin-search {
-  max-width: 280px;
-  min-height: var(--control-height-sm);
-}
-
-.admin-mail-input {
-  flex: 1 1 280px;
-}
-
-.admin-sep {
-  border: 0;
-  border-top: 1px solid var(--color-border);
-  margin-block: var(--space-2);
-}
-
-.admin-pre {
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface-sunken);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  overflow-x: auto;
-}
 
 .table-wrap {
   width: 100%;
   overflow-x: auto;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
-}
-
-.admin-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.admin-table th,
-.admin-table td {
-  padding: var(--space-3) var(--space-4);
-  text-align: left;
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: middle;
-}
-
-.admin-table th {
-  background-color: var(--color-surface-sunken);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-.admin-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.admin-table tbody tr:hover {
-  background-color: var(--color-surface-hover);
 }
 
 .t-badge {
@@ -2167,19 +1868,10 @@ section[hidden] {
 @media (max-width: 1080px) {
   .cap-grid,
   .download-grid,
-  .faq-grid,
-  .auth-grid {
+  .faq-grid{
     grid-template-columns: 1fr;
   }
 
-  .pricing-grid,
-  .admin-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .admin-form-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 820px) {
@@ -2209,10 +1901,7 @@ section[hidden] {
   .cinema-grid,
   .flow-panel,
   .acct-stats,
-  .acct-two,
-  .admin-unlock-grid,
-  .admin-stats,
-  .admin-form-row {
+  .acct-two{
     grid-template-columns: 1fr;
   }
 
@@ -2279,8 +1968,7 @@ section[hidden] {
     flex-wrap: wrap;
   }
 
-  .dock-item,
-  .plan-card {
+  .dock-item{
     padding: var(--space-3);
   }
 

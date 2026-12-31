@@ -72,7 +72,7 @@
 .workspace-quick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-left: auto; }
 .workspace-project-bar .workspace-focus-toggle { padding: 5px; }
 .topbar:has(.workspace-project-bar) .episode-rail { margin-top: 2px; padding-block: 2px; }
-.main:has(.workspace-project-bar) > .membership-banner { margin-bottom: 4px; padding: 2px 8px; }
+
 #project-command-menu {
   position: fixed; inset: auto; top: anchor(bottom); right: max(6px, anchor(right));
   width: min(410px, calc(100vw - 12px)); max-height: 72dvh; overflow: auto;

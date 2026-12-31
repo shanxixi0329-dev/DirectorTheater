@@ -51,7 +51,7 @@ test('security hardening: preload removes openSourceFile and workspace-windows e
 
   assert.equal(preloadSrc.includes('openSourceFile'), false, 'preload must not expose arbitrary source:open-file');
   assert.equal(mainSrc.includes("ipcMain.handle('source:open-file'"), false, 'main must not register source:open-file');
-  assert.match(preloadSrc, /accountStatus:/);
+  assert.doesNotMatch(preloadSrc, /accountStatus:/);
   assert.match(preloadSrc, /aiTiers:/);
   assert.match(preloadSrc, /aiUsage:/);
   assert.match(windowsSrc, /sandbox:\s*true/);

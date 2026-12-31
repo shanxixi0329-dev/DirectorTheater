@@ -52,7 +52,7 @@ window.createAssistantUI=function({context,api,act,toast,canEdit}){
     syncMotion();
   }
   async function send(){
-    const p=context();const s=session();s.draft=panel.querySelector('#assistant-question')?.value||s.draft;const question=s.draft.trim();if(!question)return toast('先写下你的问题。');if(!p.project)return toast('先打开项目并配置 API。');if(!canEdit())return toast('当前会员无法调用助手。');if(busySession)return toast('还有一个问题正在回答。');if(p.tasks?.some(t=>t.busy))return toast('先停止或等待当前生成/检查任务，再提问。');
+    const p=context();const s=session();s.draft=panel.querySelector('#assistant-question')?.value||s.draft;const question=s.draft.trim();if(!question)return toast('先写下你的问题。');if(!p.project)return toast('先打开项目并配置 API。');if(busySession)return toast('还有一个问题正在回答。');if(p.tasks?.some(t=>t.busy))return toast('先停止或等待当前生成/检查任务，再提问。');
     const history=s.messages.map(m=>({role:m.role,content:m.content}));s.messages.push({role:'user',content:question});s.draft='';s.error='';s.busy=true;busySession=s;repaintPane();refresh();
     try{const value=await api.assistantAsk(p.projectData,{question,history,includeDocuments:s.includeDocuments,context:{view:p.pageLabel,unsavedKinds:(p.dirty||[]).map(x=>window.DirectorAssistantCore.names[x]),taskStatus:p.tasks.filter(x=>x.busy).map(x=>x.label).join('；'),pendingReviewCount:p.reviewOpen,staleStages:p.stages.filter(x=>x.status==='stale').map(x=>x.label)}});s.messages.push({role:'assistant',content:value.answer,model:value.model||'接口未返回模型名称'});if(session()===s)react('ready','回答已收到，可以继续讨论。');}
     catch(error){s.error=/abort|cancel|停止|取消/i.test(error.message)?'这次提问已停止。':error.message;}

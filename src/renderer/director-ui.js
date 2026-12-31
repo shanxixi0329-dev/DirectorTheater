@@ -36,7 +36,6 @@ window.createDirectorUI=function({project,view,api,toast,canEdit,isDirty,onAppli
     s.pending=api.directorSnapshot(p);s.error='';status(s);try{const value=await s.pending;if(project()?.projectPath!==p.projectPath||project()?.currentEpisode!==p.currentEpisode)return;s.snapshot=value;trimSnapshots(s.key);if(!s.selected||!value.shots.some(x=>x.id===s.selected))s.selected=value.shots[0]?.id||'';for(const [id,d]of Object.entries(s.drafts)){if(!d.dirty&&!d.candidate&&!d.metaDirty&&!d.instruction)delete s.drafts[id];}patchBody(s);}catch(error){s.error=error.message;}finally{s.pending=null;if(current()===s)status(s);}}
   async function afterApplied(p,value,s){if(project()?.projectPath===p.projectPath&&project()?.currentEpisode===p.currentEpisode){s.snapshot=value;await onApplied(value.files.shotlist);patchBody(s);}}
   async function action(name,button){if(!name?.startsWith('director-'))return false;const original=project(),p=original?ref(original):null,s=current();if(!s)return true;
-    const readOnly=new Set(['director-refresh','director-select','director-edit-asset','director-cancel-asset','director-stop','director-more-assets']);if(!canEdit()&&!readOnly.has(name)){toast('会员已到期，当前可阅读资料。');return true;}
     s.error='';try{
       if(name==='director-refresh'){if(s.busy){toast('请先等待或停止当前辅助任务。');return true;}await load(true);}
       else if(name==='director-more-assets'){s.assetCount+=36;const panel=document.querySelector('.director-assets');panel.outerHTML=assetPanel(s);document.querySelector('.director-assets').open=true;}

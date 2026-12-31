@@ -119,8 +119,6 @@ const { createHtmlLibrary } = require('./html-library');
 const { createDirectorService } = require('./director-service');
 const { createAssistantService } = require('./assistant-service');
 const htmlLibrary = createHtmlLibrary();
-const { createMembershipService } = require('./membership-service');
-const { createAccountService } = require('./account-service');
 const { setCustomTemplateDir, listBuiltinTemplates, builtinTemplateById, builtinDefaults, decryptTemplateFile, readBuiltinTemplate, saveCustomBuiltinTemplate, resetCustomBuiltinTemplate, materializeBuiltinTemplate } = require('./template-library');
 const path = require('path');
 const fsSync = require('fs');
@@ -241,32 +239,6 @@ if (isolatedUserData) app.setPath('userData', path.resolve(isolatedUserData));
 setCustomTemplateDir(path.join(app.getPath('userData'), 'custom-builtin-templates'));
 const runtimeSupport = require('./runtime-support').createRuntimeSupport(app);
 const releaseNotes = require('./release-notes').createReleaseNotes({ directory: app.getPath('userData') });
-let accountService = null;
-const membershipService = createMembershipService({
-  app, dialog, mainWindow: () => mainWindow,
-  getAccountLease: nowMs => accountService?.getVerifiedLease?.(nowMs)
-});
-accountService = createAccountService({
-  userData: () => app.getPath('userData'),
-  encodeSecret: v => localSecrets.encodeSecret(v),
-  decodeSecret: v => localSecrets.decodeSecret(v),
-  getMachineCode: () => membershipService.machineCode(),
-  getPublicKeys: () => membershipService.publicKeys(),
-  allowLocalServer: !app.isPackaged || process.env.DIRECTOR_THEATER_DEBUG === '1' || Boolean(process.env.DIRECTOR_THEATER_QA_USER_DATA)
-});
-let accountRefreshTimer;
-async function syncAccountLease(options, exceptSender) {
-  const status = await accountService.refreshLease(options);
-  if (!status) return null;
-  membershipService.invalidateCache();
-  broadcastWorkspace('account:lease-updated', { status, membership: await membershipService.status() }, exceptSender);
-  return status;
-}
-function scheduleAccountRefresh(minIntervalMs) {
-  void syncAccountLease({ automatic: true, minIntervalMs }).catch(error => {
-    runtimeSupport.record('account-lease-sync-error', { message: error.message });
-  });
-}
 const smokeMode = process.argv.includes('--smoke');
 const uploadSmokeMode = process.argv.includes('--upload-smoke') || process.env.AI_DIRECTOR_UPLOAD_SMOKE === '1';
 let openWorkspace = smokeMode || uploadSmokeMode || !process.argv.includes('--show-update-notes');
@@ -286,24 +258,21 @@ if (!smokeMode && !uploadSmokeMode && !process.env.DIRECTOR_THEATER_QA_USER_DATA
     if (argv?.includes('--show-update-notes')) return;
     openWorkspace = true;
     const deepLink = Array.isArray(argv) ? argv.find(arg => typeof arg === 'string' && arg.startsWith('directortheater://')) : '';
-    if (deepLink) void accountService?.handleAuthCallbackUrl?.(deepLink).catch(() => {});
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show(); mainWindow.focus();
     }
   });
 }
-if (app.isPackaged && typeof app.setAsDefaultProtocolClient === 'function') {
+if (!isolatedUserData && app.isPackaged && typeof app.setAsDefaultProtocolClient === 'function') {
   try { app.setAsDefaultProtocolClient('directortheater'); } catch {}
 }
-app.on('will-quit', () => { accountService?.dispose?.(); });
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
 const apiService = createApiService({
   readTextDocument: (filePath) => readTextDocument(filePath),
   archiveReply: (project, task, content) => archiveChatGptReply(project, task, content),
-  assertBuiltinTemplates: () => membershipService.assertCanUseBuiltinTemplates(),
   onEvent: (event) => {
     sendWorkspaceTaskEvent('ai:batch-event', event);
   }
@@ -317,13 +286,11 @@ const qualityService = createQualityService({
   },
   localScript: (content,source) => documentChecks.validateScriptDialogueFidelity(content,source),
   localPrompt: (content,script,shotlist) => documentChecks.validateStoryboard(content,script,shotlist),
-  assertEdit: () => membershipService.assertCanEdit(),
   onEvent: event => sendWorkspaceTaskEvent('automation:event', event)
 });
 const automationService = createAutomationService({
   readDocument: file => readTextDocument(file), quality: qualityService,
   completeEpisode: apiService.completeProjectRequest,
-  assertEdit: () => membershipService.assertCanEdit(),
   publishDocument: async (project,file,content,kind) => {
     if(!fileIsInsideDirectory(file,documentFolderForKind(project,kind)))throw Error('输出文件不在对应项目目录内。');
     let backup='';
@@ -345,7 +312,6 @@ const automationService = createAutomationService({
     const selected = project.workflowTemplates?.seriesOutline;
     if (!selected?.path && !selected?.builtin) return '';
     if (selected.builtin) {
-      await membershipService.assertCanUseBuiltinTemplates();
       return (await readBuiltinTemplate(selected.id)).content;
     }
     if (!selected?.path) throw Error('要求文件失效，请重新选择。');
@@ -380,8 +346,8 @@ const automationService = createAutomationService({
   },
   onEvent: event => sendWorkspaceTaskEvent('automation:event', event)
 });
-const directorService=createDirectorService({loadDocuments:(p,episode)=>loadEpisodeDocuments(p,episode),readDocument:file=>readTextDocument(file),assertEdit:()=>membershipService.assertCanEdit(),loadReview:reviewService.load,onEvent:event=>sendWorkspaceTaskEvent('automation:event', event)});
-const assistantService=createAssistantService({assertEdit:()=>membershipService.assertCanEdit(),snapshot:p=>directorService.snapshot(p)});
+const directorService=createDirectorService({loadDocuments:(p,episode)=>loadEpisodeDocuments(p,episode),readDocument:file=>readTextDocument(file),loadReview:reviewService.load,onEvent:event=>sendWorkspaceTaskEvent('automation:event', event)});
+const assistantService=createAssistantService({snapshot:p=>directorService.snapshot(p)});
 function assertGenerationIdle() {
   if (assistantService.isBusy() || apiService.isBusy() || activeAiWork || automationService.isBusy() || qualityService.isBusy() || directorService.isBusy()) throw Error('已有生成、检查或优化任务运行，请先暂停或等待完成。');
 }
@@ -785,7 +751,6 @@ async function prepareWorkflowStep(project, { episodeNumber, step, selection, pr
   const selected = normalizeWorkflowSelection(selection);
   let template = workflowTemplateFor(project, step, promptMode);
   if (template.descriptor.builtin) {
-    await membershipService.assertCanUseBuiltinTemplates();
     template = { ...template, descriptor: await materializeBuiltinTemplate(template.descriptor.id, app.getPath('temp')) };
   }
   if (!template.descriptor.path) {
@@ -1018,23 +983,6 @@ async function initStore() {
   if (reconciled.changed) await persistStore();
 }
 
-const membershipProtectedChannels = new Set([
-  'automation:run', 'automation:preview', 'quality:check', 'quality:propose', 'quality:apply', 'quality:undo',
-  'production:execute', 'workflow:batch-state', 'production:act',
-  'projects:create', 'projects:rescan', 'projects:save', 'projects:forget',
-  'source:import', 'documents:save', 'documents:export-word', 'documents:replace-project-text', 'documents:undo-replacement',
-  'director:save', 'director:apply', 'director:restore', 'director:propose', 'director:choose-image', 'assistant:ask',
-  'assets:add', 'assets:organize-role', 'assets:import-manifest', 'assets:bind-root', 'assets:unbind-root', 'rules:import', 'rules:save-prompt-template',
-  'rules:save-settings', 'references:import', 'episodes:finalize-output', 'episodes:discard-revisions',
-  'tasks:prepare', 'batches:preview', 'workflow:prepare', 'workflow:execute', 'workflow:choose-template', 'templates:save', 'templates:reset',
-  'chatgpt:open', 'chatgpt:send', 'chatgpt:capture', 'chatgpt:archive', 'chatgpt:download-latest',
-  'chatgpt:execute', 'chrome:reset', 'chrome:open-permission',
-  'image:config-save',
-  'asset-batch:create', 'asset-batch:run', 'asset-batch:accept', 'asset-batch:accept-many', 'asset-batch:adopt', 'asset-batch:retry', 'asset-batch:retry-deferred', 'asset-batch:publish', 'asset-batch:pause', 'codex-queue:prepare', 'codex-queue:prepare-ai', 'codex-queue:build-from-registry',
-  'ai:save-config', 'ai:test', 'ai:batch', 'ai:clear-batch-state', 'ai:preview-messages'
-  , 'review:act', 'review:choose-folder', 'project-screening:start', 'project-screening:save-rules', 'project-screening:archive'
-]);
-
 function registeredProject(projectPath) {
   const project = typeof projectPath === 'string' && store.projects.find(item => normalizedPath(item.projectPath) === normalizedPath(projectPath));
   if (!project?.projectPath) throw new Error('请先在导演台打开这个项目。');
@@ -1043,7 +991,6 @@ function registeredProject(projectPath) {
 
 function registerIpcHandle(channel, handler) {
   ipcMain.handle(channel, async (...args) => {
-    if (membershipProtectedChannels.has(channel)) await membershipService.assertCanEdit();
     if (activeGlobalTextSearch && ['write', 'undo'].includes(activeGlobalTextSearch.phase) && ['documents:save', 'documents:export-word'].includes(channel)) throw new Error('正在执行批量替换或撤销，请完成后再保存。本窗编辑仍保留。');
     const sender = args[0]?.sender;
     const tracksWork = sender?.id && windowTaskChannels.has(channel);
@@ -1054,16 +1001,6 @@ function registerIpcHandle(channel, handler) {
       if (tracksWork) { const count = (windowTaskCounts.get(sender.id) || 1) - 1; if (count) windowTaskCounts.set(sender.id, count); else windowTaskCounts.delete(sender.id); }
     }
   });
-}
-
-function workflowUsesBuiltinTemplate(project, payload = {}) {
-  const selection = normalizeWorkflowSelection(payload.selection);
-  const templates = normalizeWorkflowTemplates(project?.workflowTemplates);
-  const keys = [];
-  if (selection.script) keys.push('script');
-  if (selection.shotlist) keys.push('shotlist');
-  if (selection.storyboard) keys.push(String(payload.promptMode || templates.promptMode) === '15' ? 'prompt15' : 'prompt30');
-  return keys.some((key) => templates[key]?.builtin === true);
 }
 
 async function persistStore() {
@@ -1570,7 +1507,6 @@ async function loadAssetPromptLibrary(project, episodeNumber) {
 
 async function readTextDocument(filePath) {
   if (path.extname(filePath).toLowerCase() === '.dtp') {
-    await membershipService.assertCanUseBuiltinTemplates();
     const matched = listBuiltinTemplates().find((item) => path.resolve(item.path).toLowerCase() === path.resolve(filePath).toLowerCase());
     if (matched) return (await readBuiltinTemplate(matched.id)).content;
     return decryptTemplateFile(filePath);
@@ -1928,18 +1864,17 @@ async function openProjectFolder(projectPath) {
   // when first adopting, or when saving/refreshing explicitly needs them.
   const missingFolders = registered ? [] : missingProjectFolders(project.projectPath);
   if (missingFolders.length) {
-    const canCreate = (await membershipService.status()).canEdit;
     const dialogResult = await dialog.showMessageBox(activeWorkspaceWindow(), {
       type: 'question',
       title: '项目文件夹不完整',
       message: `这个项目还缺少 ${missingFolders.length} 个工作文件夹，要现在创建吗？`,
-      detail: `${missingFolders.map((folder) => folder.name).join('、')}\n\n选择“现在创建”会补齐导演台的标准目录；选择“保持现状”会直接打开项目，之后在保存或生成需要时再创建对应目录。${canCreate ? '' : '\n\n当前会员没有编辑权限，暂不能创建目录。'}`,
-      buttons: canCreate ? ['现在创建', '保持现状'] : ['保持现状'],
+      detail: `${missingFolders.map((folder) => folder.name).join('、')}\n\n选择“现在创建”会补齐导演台的标准目录；选择“保持现状”会直接打开项目，之后在保存或生成需要时再创建对应目录。`,
+      buttons: ['现在创建', '保持现状'],
       defaultId: 0,
-      cancelId: canCreate ? 1 : 0,
+      cancelId: 1,
       noLink: true
     });
-    if (canCreate && dialogResult.response === 0) project = (await writeProject(project)).committed;
+    if (dialogResult.response === 0) project = (await writeProject(project)).committed;
   }
   const existingIndex = store.projects.findIndex((item) => normalizedPath(item.projectPath) === normalizedPath(project.projectPath));
   if (existingIndex >= 0) store.projects[existingIndex] = project;
@@ -4134,7 +4069,6 @@ function installRemoteAccess() {
     resolveProject: registeredProject, review:reviewService, reviewAction, readText:readTextDocument,
     shots:reviewShots, frames:(file,seconds)=>mediaProbe.frameWindow(file,probeBinary(),seconds).catch(()=>({times:[],fps:null})),
     changed:projectPath => broadcastWorkspace('workspace:changed',{type:'review',projectPath}),
-    assertEdit:()=>membershipService.assertCanEdit(),
     async ask(project,prompt,signal) {
       const runner = aiCore.normalizeRunnerConfig(project);
       const result = await aiCore.chatCompletion(runner,[{role:'user',content:prompt}],
@@ -4166,7 +4100,6 @@ function installIpc() {
   const canInstall = app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
     && fsSync.existsSync(path.join(path.dirname(process.execPath), 'Uninstall 导演台剧场.exe'))
     && !fsSync.existsSync(path.join(process.resourcesPath, 'project-screening'))
-    && !fsSync.existsSync(path.join(__dirname, 'licensing', 'bundled-lifetime.dtlicense'))
     && !fsSync.existsSync(path.join(__dirname, 'templates'));
   const { createReleaseUpdates, githubFetch } = require('./release-updates');
   releaseUpdates = createReleaseUpdates({
@@ -4224,7 +4157,7 @@ function installIpc() {
   registerIpcHandle('director:restore',(_event,{project,input})=>{assertGenerationIdle();return directorService.restore(project,input);});
   registerIpcHandle('director:propose',(_event,{project,input})=>{assertGenerationIdle();return keepComputerAwakeWhileWorking(()=>directorService.propose(project,input));});
   registerIpcHandle('director:cancel',()=>directorService.cancel());
-  registerIpcHandle('director:choose-image',async()=>{await membershipService.assertCanEdit();const choice=await dialog.showOpenDialog(activeWorkspaceWindow(),{title:'选择参考图片',properties:['openFile'],filters:[{name:'图片',extensions:['png','jpg','jpeg','webp','gif','bmp']}]});return choice.canceled?null:choice.filePaths[0];});
+  registerIpcHandle('director:choose-image',async()=>{const choice=await dialog.showOpenDialog(activeWorkspaceWindow(),{title:'选择参考图片',properties:['openFile'],filters:[{name:'图片',extensions:['png','jpg','jpeg','webp','gif','bmp']}]});return choice.canceled?null:choice.filePaths[0];});
   registerIpcHandle('html:list', (_event,{project,options}) => htmlLibrary.list(project,options));
   registerIpcHandle('html:choose', async (_event,{project,category}) => {
     const result=await dialog.showOpenDialog(activeWorkspaceWindow(),{title:'选择 HTML 资料',defaultPath:path.join(project.projectPath,'06 资产'),properties:['openFile'],filters:[{name:'HTML 网页资料',extensions:['html','htm']}]});
@@ -4334,75 +4267,21 @@ function installIpc() {
     });
     return shell.openPath(video.path);
   });
-  registerIpcHandle('membership:status', () => membershipService.status());
-  registerIpcHandle('membership:activate', (_event, token) => membershipService.activateToken(token));
-  registerIpcHandle('membership:paste-activate', () => {
-    const text = clipboard.readText();
-    if (!String(text || '').trim()) throw new Error('剪贴板是空的，请先复制管理员发给你的激活码。');
-    return membershipService.activateToken(text);
-  });
-  registerIpcHandle('membership:read-clipboard', () => String(clipboard.readText() || '').trim());
-  registerIpcHandle('membership:import', () => membershipService.importLicense());
-  registerIpcHandle('membership:remove-license', () => membershipService.removeLicense());
-  registerIpcHandle('membership:admin-status', () => membershipService.localAdminStatus());
-  registerIpcHandle('membership:admin-self-activate', (_event, plan) => membershipService.adminSelfActivate(plan));
-  registerIpcHandle('membership:admin-issue', (_event, input) => membershipService.adminIssueLicense(input));
-  registerIpcHandle('membership:admin-save-file', (_event, input) => membershipService.adminSaveLicenseFile(input));
-  registerIpcHandle('account:status', () => accountService.status());
-  registerIpcHandle('account:health', () => accountService.getServerHealth());
-  registerIpcHandle('account:captcha', () => accountService.fetchCaptcha());
-  registerIpcHandle('account:configure-server', async (_event, url) => { const s = await accountService.configureServer(url); membershipService.invalidateCache(); return s; });
-  registerIpcHandle('account:send-code', (_event, input) => accountService.sendCode(input));
-  registerIpcHandle('account:register', async (_event, input) => { const s = await accountService.register(input); membershipService.invalidateCache(); return s; });
-  registerIpcHandle('account:login', async (_event, input) => { const s = await accountService.login(input); membershipService.invalidateCache(); return s; });
-  registerIpcHandle('account:reset-password', async (_event, input) => { const r = await accountService.resetPassword(input); membershipService.invalidateCache(); return r; });
-  registerIpcHandle('account:change-password', (_event, input) => accountService.changePassword(input));
-  registerIpcHandle('account:browser-auth', (_event, input) => accountService.startBrowserAuth({
-    mode: input?.mode || 'login',
-    openExternal: url => shell.openExternal(url),
-    onCompleted: (err, nextStatus) => {
-      membershipService.invalidateCache();
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-      }
-      broadcastWorkspace('account:updated', { ok: !err, status: nextStatus || null, error: err?.message || '' });
-    }
-  }));
-  registerIpcHandle('account:complete-grant', async (_event, input) => { const s = await accountService.exchangeDesktopGrant(input); membershipService.invalidateCache(); return s; });
-  registerIpcHandle('account:open-portal', (_event, input) => accountService.openPortal({ page: input?.page || 'account', openExternal: url => shell.openExternal(url) }));
-  registerIpcHandle('account:purchase-guide', () => accountService.getPurchaseGuide());
-  registerIpcHandle('account:open-purchase', () => accountService.openPurchaseLink({ openExternal: url => shell.openExternal(url) }));
-  registerIpcHandle('account:refresh-lease', async event => (await syncAccountLease({}, event.sender.id)) || accountService.status());
-  registerIpcHandle('account:sync-lease', (_event, reason) => {
-    scheduleAccountRefresh(reason === 'online' ? 3000 : 5000);
-    return true;
-  });
-  registerIpcHandle('account:redeem', async (_event, code) => { const r = await accountService.redeemCode(code); membershipService.invalidateCache(); return r; });
-  registerIpcHandle('account:devices', () => accountService.listDevices());
-  registerIpcHandle('account:unbind-device', async (_event, deviceId) => { const r = await accountService.unbindDevice(deviceId); membershipService.invalidateCache(); return r; });
-  registerIpcHandle('account:logout', async () => { const s = await accountService.logout(); membershipService.invalidateCache(); return s; });
   registerIpcHandle('templates:list', async () => {
-    await membershipService.assertCanUseBuiltinTemplates();
     return listBuiltinTemplates();
   });
   registerIpcHandle('templates:select', async (_event, id) => {
-    await membershipService.assertCanUseBuiltinTemplates();
     const selected = builtinTemplateById(id);
     if (!selected) throw new Error('没有找到这份内置提示词。');
     return selected;
   });
   registerIpcHandle('templates:read', async (_event, id) => {
-    await membershipService.assertCanUseBuiltinTemplates();
     return readBuiltinTemplate(id);
   });
   registerIpcHandle('templates:save', async (_event, { id, content }) => {
-    await membershipService.assertCanUseBuiltinTemplates();
     return saveCustomBuiltinTemplate(id, content);
   });
   registerIpcHandle('templates:reset', async (_event, id) => {
-    await membershipService.assertCanUseBuiltinTemplates();
     return resetCustomBuiltinTemplate(id);
   });
   registerIpcHandle('production:execute', async (_event,{project,task})=>{
@@ -4620,7 +4499,6 @@ function installIpc() {
     return true;
   });
   registerIpcHandle('documents:undo-replacement', async (_event, { project, directory }) => {
-    await membershipService.assertCanEdit();
     if (activeGlobalTextSearch) throw new Error('请等待查找替换完成后再撤销。');
     const operation = { phase: 'undo' };
     activeGlobalTextSearch = operation;
@@ -4811,11 +4689,9 @@ function installIpc() {
   registerIpcHandle('tasks:prepare', async (_event, { project, kind }) => composeTaskPrompt(project, kind));
   registerIpcHandle('batches:preview', async (_event, { project, kind, episodeNumber, templateOverride }) => composeTaskPrompt(project, kind, { episodeNumber, templateOverride }));
   registerIpcHandle('workflow:prepare', async (_event, { project, payload }) => {
-    if (workflowUsesBuiltinTemplate(project, payload)) await membershipService.assertCanUseBuiltinTemplates();
     return prepareEpisodeWorkflow(project, payload);
   });
   registerIpcHandle('workflow:execute', async (_event, { project, payload }) => {
-    if (workflowUsesBuiltinTemplate(project, payload)) await membershipService.assertCanUseBuiltinTemplates();
     assertGenerationIdle();
     return keepComputerAwakeWhileWorking(() => executeEpisodeWorkflow(project, payload));
   });
@@ -5009,8 +4885,6 @@ async function createMainWindow() {
 app.on('will-quit', () => {
   void remoteAccess?.stop();
   releaseUpdates?.stop();
-  clearInterval(accountRefreshTimer);
-  accountService.dispose();
   projectSessions.clear();
   episodeFileIndex.clear(); episodeDocumentCache.clear(); backgroundDocumentChecks.close();
   automationService.cancel(); qualityService.cancel(); directorService.cancel(); assistantService.cancel(); codexQueue.cancel();
@@ -5032,7 +4906,7 @@ app.whenReady().then(async () => {
     if (!requested && !openWorkspace) return app.quit();
   }
   void runtimeSupport.start();
-  await membershipService.init();
+
   await initStore();
   if (uploadSmokeMode) {
     await runEmbeddedUploadSmokeCheck();
@@ -5056,11 +4930,6 @@ app.whenReady().then(async () => {
     setTimeout(checkUpdates, 10000).unref();
     setInterval(checkUpdates, 6 * 60 * 60 * 1000).unref();
   }
-  scheduleAccountRefresh();
-  app.on('browser-window-focus', () => scheduleAccountRefresh());
-  powerMonitor.on('resume', () => scheduleAccountRefresh(3000));
-  accountRefreshTimer = setInterval(() => scheduleAccountRefresh(), 5 * 60 * 1000);
-  accountRefreshTimer.unref();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
 }).catch((error) => {
   console.error(`Application startup failed: ${error?.stack || error?.message || String(error)}`);

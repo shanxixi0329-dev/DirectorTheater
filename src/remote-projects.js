@@ -39,7 +39,7 @@ function reviewInput(raw) {
   return input;
 }
 
-function createSharedProject({ project, review, reviewAction, readText, shots, frames, assertEdit, changed }) {
+function createSharedProject({ project, review, reviewAction, readText, shots, frames, changed }) {
   const id = randomUUID(), documents = new Map(), handles = new Map();
   const root = project.projectPath;
   let mediaRoot;
@@ -102,7 +102,6 @@ function createSharedProject({ project, review, reviewAction, readText, shots, f
   }
   async function act(raw) {
     const input = reviewInput(raw);
-    await assertEdit();
     // No remote paths, renderer project objects or arbitrary shot labels are accepted.
     if (input.action === 'status' && input.status === 'passed') await media('video',input.videoId);
     let db;

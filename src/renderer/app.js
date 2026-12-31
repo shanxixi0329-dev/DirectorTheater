@@ -121,12 +121,9 @@ const state = {
   toastTimer: null,
   sidebarWidth: readSidebarWidth(),
   uiTheme: readUiTheme(),
-  membership: null,
-  membershipAdmin: null,
-  membershipTab: 'activate',
-  membershipIssuer: { plan: 'lifetime', machineCode: '', memberName: '', months: 1, years: 1, note: '', issued: null },
+  settingsTab: 'preferences',
   builtinTemplates: [],
-  membershipModalOpen: false,
+  settingsModalOpen: false,
   builtinTemplatePreview: null,
   projectWizard: null,
   projectChooserOpen: false
@@ -139,13 +136,13 @@ const assetBatchUI = window.createAssetBatchUI({
   episode: () => directorEpisodeSlots.baseNumber(state.project?.currentEpisode),
   promptLibrary: () => state.assetPromptLibrary,
   api: window.directorApi,
-  canEdit: () => membershipCanEdit(),
+  canEdit: () => true,
   toast: message => showToast(message),
   render: () => { if (state.view === 'assets' || modalRoot.querySelector('.asset-batch-modal')) render(); },
   onPublished: () => refreshAssetPromptLibrary({ silent: true })
 });
 
-const directorUI=window.createDirectorUI({project:()=>state.project,view:()=>state.view,api:window.directorApi,toast:message=>showToast(message),canEdit:()=>membershipCanEdit(),isDirty:kind=>Boolean(state.documentDirty[kind]),label:key=>directorEpisodeSlots.label(state.project,key),onApplied:async file=>{
+const directorUI=window.createDirectorUI({project:()=>state.project,view:()=>state.view,api:window.directorApi,toast:message=>showToast(message),canEdit:()=>true,isDirty:kind=>Boolean(state.documentDirty[kind]),label:key=>directorEpisodeSlots.label(state.project,key),onApplied:async file=>{
   if(!file||state.documentDirty.shotlist)return;
   state.project.shotlist={...state.project.shotlist,...file};state.project.activeFiles.shotlist=file.path;syncActiveEpisode();
   await saveProject({renderAfter:false,preserveViewport:true});
@@ -157,27 +154,14 @@ const projectScreeningUI = window.createProjectScreeningUI({
   projects: () => state.projects,
   activeProject: () => state.project,
   escape: value => escapeHTML(value),
-  canEdit: () => membershipCanEdit(),
+  canEdit: () => true,
   onCreateProject: (seed, screeningRunId) => createProjectModal(seed, { screeningRunId })
 });
 
-const accountUI = window.createAccountUI?.({
-  api: window.directorApi,
-  escape: value => escapeHTML(value),
-  showToast: message => showToast(message),
-  onUpdated: async (reloadMembership) => {
-    if (reloadMembership) {
-      await refreshMembership();
-      state.membershipModalOpen = true;
-      render();
-    } else if (state.membershipModalOpen) {
-      renderMembershipModal();
-    }
-  }
-});
+
 
 const reviewUI = window.createReviewUI({ project: () => state.project, view: () => state.view, api: window.directorApi,
-  canEdit: () => membershipCanEdit(), render: () => render(), toast: (message) => showToast(message),
+  canEdit: () => true, render: () => render(), toast: (message) => showToast(message),
   label: (key) => directorEpisodeSlots.label(state.project, key),
   onEpisodeChange: changeReviewEpisode });
 
@@ -220,7 +204,7 @@ const automationUI = window.createAutomationUI({project:()=>state.project,api:wi
   },
   openLibrary:(kind)=>{state.view=kind==='relationships'?'html-relationships':kind==='assets'?'html-assets':'assets';render();},
   openAssetBatch:()=>{state.view='assets';assetBatchUI.invalidate();render();setTimeout(()=>document.querySelector('.asset-batch-workbench')?.scrollIntoView({block:'start',behavior:'smooth'}),60);},
-  render:()=>render(),toast:message=>showToast(message),canEdit:()=>membershipCanEdit(),
+  render:()=>render(),toast:message=>showToast(message),canEdit:()=>true,
   save:async()=>{for(const kind of dirtyDocumentKinds())await saveFolderDocument(kind,{preserveViewport:false});await saveProject({renderAfter:false});},
   refresh:async bindings=>{
     const p=state.project;
@@ -248,8 +232,8 @@ const automationUI = window.createAutomationUI({project:()=>state.project,api:wi
     syncActiveEpisode();await saveProject({renderAfter:false});
   }});
 
-const assistantUI=window.createAssistantUI({context:assistantContext,api:window.directorApi,canEdit:()=>membershipCanEdit(),toast:message=>showToast(message),act:async(type,target)=>{
-    if(type==='local'&&target==='save'){if(!membershipCanEdit())return showToast('当前会员无法编辑。');for(const kind of dirtyDocumentKinds())await saveFolderDocument(kind,{preserveViewport:true});await reviewUI.saveDrafts();await saveProject({renderAfter:false,preserveViewport:true});showToast(reviewUI.hasDrafts() || dirtyDocumentKinds().length || state.dirty ? '仍有新修改待保存。' : '修改已保存。');return;}
+const assistantUI=window.createAssistantUI({context:assistantContext,api:window.directorApi,canEdit:()=>true,toast:message=>showToast(message),act:async(type,target)=>{
+    if(type==='local'&&target==='save'){for(const kind of dirtyDocumentKinds())await saveFolderDocument(kind,{preserveViewport:true});await reviewUI.saveDrafts();await saveProject({renderAfter:false,preserveViewport:true});showToast(reviewUI.hasDrafts() || dirtyDocumentKinds().length || state.dirty ? '仍有新修改待保存。' : '修改已保存。');return;}
     const button=document.createElement('button');if(type==='view')button.dataset.view=target;else button.dataset.action=target;await handleAppClick({target:button});
   }});
 function assistantContext(){
@@ -264,7 +248,7 @@ function assistantContext(){
   const checks=state.view==='storyboard'?p?.storyboard?.checks:p?.script?.checks;
   const relevant=['script','storyboard'].includes(state.view);
   return {project:p?.title||p?.name||'',projectPath:p?.projectPath||'',episode:p?.currentEpisode||'',episodeLabel:p?directorEpisodeSlots.label(p,p.currentEpisode):'',page:state.view,pageLabel:views.find(x=>x[0]===state.view)?.[1]||({script:'剧本',outline:'大纲',shotlist:'分镜',storyboard:'提示词'}[state.view])||state.view,
-    dirty:dirtyDocumentKinds(),readonly:!membershipCanEdit(),stages:director.stages,
+    dirty:dirtyDocumentKinds(),stages:director.stages,
     reviewOpen:review.open,reviewNeedsRevision:review.needsRevision||0,issues:relevant?(checks||[]).filter(x=>x.level==='error'||x.level==='warning').length:state.view==='quality-center'&&Number(quality.report?.episode)===Number(p?.currentEpisode)?quality.report?.issues?.length||0:0,
     issueView:relevant?state.view:'quality-center',tasks,model:p?.aiRunner?.model||'',projectData:p};
 }
@@ -357,7 +341,7 @@ const defaultExecutionPriority = `1. 下方规则文档、参照文档和项目�
 function normalizeWorkflowTemplates(value = {}) {
   const normalize = (key) => {
     const saved = value[key];
-    if (!saved || (saved.builtin && state.membership?.builtinTemplatesAvailable === false)) return { name: '', path: '' };
+    if (!saved) return { name: '', path: '' };
     if (saved.builtin === true && (!saved.path || /\.dtp$/i.test(saved.path))) return { ...(state.builtinTemplates.find((item) => item.id === saved.id) || saved) };
     return { ...saved, builtin: false, id: undefined };
   };
@@ -1048,7 +1032,7 @@ async function selectWorkspaceEpisode(nextEpisode) {
 let episodePositionTimer = null;
 let episodePositionProject = null;
 function scheduleEpisodePositionSave() {
-  if (!state.project || !membershipCanEdit()) return;
+  if (!state.project) return;
   episodePositionProject = state.project;
   clearTimeout(episodePositionTimer);
   episodePositionTimer = setTimeout(() => { void flushEpisodePositionSave(); }, 800);
@@ -1058,7 +1042,7 @@ async function flushEpisodePositionSave() {
   episodePositionTimer = null;
   const scheduled = episodePositionProject;
   episodePositionProject = null;
-  if (!scheduled || state.project !== scheduled || !membershipCanEdit() || state.dirty) return;
+  if (!scheduled || state.project !== scheduled || state.dirty) return;
   try { await saveProject({ renderAfter: false, preserveViewport: false, deferRemote: true }); }
   catch (error) {
     console.warn('集数位置保存失败：', error?.message || error);
@@ -1117,7 +1101,6 @@ function showToast(message) {
 }
 
 function markDirty() {
-  if (!membershipCanEdit()) return;
   state.dirty = true;
   state.changeRevision += 1;
   const label = document.querySelector('.save-state');
@@ -1276,109 +1259,21 @@ function setPath(object, dottedPath, value) {
   target[finalKey] = value;
 }
 
-const membershipCanEdit = () => state.membership?.canEdit === true;
-const membershipCanUseBuiltinTemplates = () => state.membership?.canUseBuiltinTemplates === true;
-const accountServiceConfigured = () => state.account?.configured === true || accountUI?.state?.status?.configured === true;
-const membershipSafeActions = new Set([
-  'screening-show',
-  'html-select', 'html-refresh', 'html-reload', 'html-fullscreen', 'html-choose', 'html-files-toggle',
-  'open-membership', 'open-account', 'close-membership', 'membership-activate', 'membership-import',
-  'membership-copy-machine', 'membership-paste-activate', 'membership-remove-license',
-  'membership-tab', 'membership-admin-self-activate', 'membership-admin-issue',
-  'membership-admin-copy-token', 'membership-admin-save-file', 'membership-admin-open-issuer',
-  'membership-issuer-plan', 'membership-issuer-use-self', 'membership-issuer-paste-machine',
-  'account-auth-mode', 'account-login-method', 'account-refresh-captcha', 'account-toggle-pwd',
-  'account-browser-auth', 'account-complete-grant', 'account-open-portal', 'account-open-purchase', 'account-copy-contact', 'account-change-password',
-  'account-send-code', 'account-register', 'account-login', 'account-reset-password', 'account-redeem', 'account-refresh-lease',
-  'account-refresh-devices', 'account-unbind-device', 'account-logout',
-  'set-ui-theme', 'toggle-frog', 'ui-toggle-password',
-  'mascot-next-message', 'toggle-script-mode', 'toggle-shotlist-mode', 'toggle-storyboard-mode',
-  'open-document-find', 'navigate-document-find', 'locate-document-find', 'close-document-find', 'load-source-file',
-  'select-episode', 'set-asset-filter', 'refresh-assets', 'refresh-asset-prompts',
-  'locate-check', 'locate-script-check', 'close-modal', 'close-action-dialog', 'close-builtin-template', 'builtin-template-backdrop',
-  'close-workflow-review', 'close-workflow-batch', 'close-task-review', 'close-batch',
-  'open-projects', 'close-projects', 'adopt-folder', 'select-recent-project',
-  'forget-project', 'forget-all-projects',
-  'ux-workspace-settings', 'ux-motion-level', 'ux-workspace-save', 'ux-check-settings',
-  'ux-check-defaults', 'ux-check-none', 'ux-replace-history', 'ux-backup-open', 'ux-backup-copy',
-  'workspace-open', 'workspace-focus', 'workspace-focus-mode', 'workspace-move-screen',
-  'workspace-copy-draft', 'workspace-reload',
-  'export-project-draft', 'reload-shared-project',
-  'director-refresh', 'director-select', 'director-more-assets', 'director-edit-asset',
-  'director-cancel-asset', 'director-stop',
-  'flow-open-outputs', 'flow-open-reports', 'flow-library-refresh', 'flow-library-fullscreen',
-  'flow-library-relationships', 'flow-library-assets', 'flow-open-asset-batch',
-  'review-select', 'review-play', 'review-back', 'review-forward', 'review-frame',
-  'review-frame-back', 'review-mute', 'review-fullscreen', 'review-pip', 'review-prev',
-  'review-next', 'review-external', 'review-open-folder', 'review-jump', 'review-export',
-  'review-open-video', 'review-more-notes',
-  'unlock-work', 'ai-batch-stop', 'ai-batch-show', 'ai-batch-minimize', 'ai-batch-close', 'ai-batch-copy-draft',
-  'stop-batch', 'stop-workflow-batch',
-  'assistant-open', 'assistant-close', 'assistant-tab', 'assistant-character',
-  'assistant-pet-greet', 'assistant-pet-pat', 'assistant-clear', 'assistant-do', 'assistant-stop-chat',
-  'asset-batch-select', 'asset-batch-refresh', 'asset-batch-filter-cat', 'asset-batch-filter-state',
-  'asset-batch-select-samples', 'asset-batch-select-l0', 'asset-batch-select-visible', 'asset-batch-select-clear',
-  'asset-batch-inspect', 'asset-batch-inspect-nav', 'asset-batch-inspect-zoom', 'asset-batch-inspect-bg',
-  'asset-batch-close-modal', 'asset-batch-modal-backdrop', 'asset-batch-open-settings', 'asset-batch-discover-codex',
-  'asset-batch-codex-cancel', 'asset-batch-ai-cancel', 'asset-batch-detect-magpie'
-]);
+// Director Theater is a local tool. Editing and built-in templates are available
+// Local workstation access is always available.
+const settingsTabs = ['preferences', 'shortcuts', 'remote', 'updates'];
 
-function membershipStatusText() {
-  const member = state.membership;
-  if (!member) return '正在读取会员状态';
-  if (!member.active) return `${member.planLabel || '会员'}已到期`;
-  if (member.permanent) return `${member.planLabel} · 永久`;
-  return `${member.planLabel} · 剩余${member.remainingDays ?? 0}天`;
-}
-
-function formatMembershipDate(value) {
-  if (!value) return '永久';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('zh-CN');
-}
-
-function membershipValidityText(member) {
-  return member.reason || (member.permanent ? '永久有效' : `有效期至 ${formatMembershipDate(member.expiresAt)}`);
-}
-
-const settingsTabs = ['account', 'activate', 'preferences', 'shortcuts', 'remote', 'updates'];
 const updateUI = window.createUpdateUI({ api: window.directorApi, escapeHTML, showToast });
-
-function renderMembershipModal() {
-  const member = state.membership || {};
-  const adminAvailable = Boolean(state.membershipAdmin?.available);
-  const accountAvailable = accountServiceConfigured();
-  const allowedTabs = [
-    ...settingsTabs.filter(id => id !== 'account' || accountAvailable),
-    ...(adminAvailable ? ['issuer'] : [])
-  ];
-  const activeTab = allowedTabs.includes(state.membershipTab) ? state.membershipTab : 'activate';
-  const issuer = state.membershipIssuer || (state.membershipIssuer = { plan: 'lifetime', machineCode: '', memberName: '', months: 1, years: 1, note: '', issued: null });
-  const templatesAvailable = member.builtinTemplatesAvailable;
-  const plans = [
-    ['free', '免费会员', '免费', '首次使用7天', '可阅读与编辑'],
-    ['plus', 'Plus会员', '¥7/月', '按月开通', templatesAvailable ? '开放全部内置提示词' : '有效期内可编辑'],
-    ['pro', 'Pro会员', '¥50/年', '按年开通', templatesAvailable ? '开放全部内置提示词' : '有效期内可编辑'],
-    ['lifetime', '永久会员', '¥99', '一次开通', templatesAvailable ? '永久开放编辑与内置提示词' : '永久开放编辑']
-  ];
-  const issuePlans = [
-    ['plus', 'Plus会员', '¥7/月', '按月有效'],
-    ['pro', 'Pro会员', '¥50/年', '按年有效'],
-    ['lifetime', '永久会员', '¥99', '永久有效'],
-    ['developer', '开发者', '内部', '永久内部授权'],
-    ['admin', '管理员', '内部', '永久管理员授权']
-  ];
+function renderSettingsModal() {
+  const activeTab = settingsTabs.includes(state.settingsTab) ? state.settingsTab : "preferences";
   const navItems = [
-    ['activate', '会员与授权', member.planLabel || ''],
-    ...(accountAvailable ? [['account', '账号登录', state.account?.authenticated ? '已登录' : '']] : []),
     ['preferences', '界面与偏好', state.uiTheme === 'dark' ? '深色' : state.uiTheme === 'morandi' ? '莫兰迪' : '浅色'],
     ['shortcuts', '快捷键', ''],
     ['remote', '远程访问', ''],
     ['updates', '软件更新', ''],
-    ...(adminAvailable ? [['issuer', '发证小程序', '管理员']] : [])
   ];
-  const sideNav = `<nav class="settings-center-nav" role="tablist" aria-label="会员与设置分区">${navItems.map(([id, label, sub]) => `
-    <button type="button" class="settings-nav-item ${activeTab === id ? 'active' : ''}" data-action="membership-tab" data-tab="${id}" role="tab" aria-selected="${activeTab === id}">
+  const sideNav = `<nav class="settings-center-nav" role="tablist" aria-label="设置分区">${navItems.map(([id, label, sub]) => `
+    <button type="button" class="settings-nav-item ${activeTab === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}" role="tab" aria-selected="${activeTab === id}">
       <strong>${label}</strong>${sub ? `<span>${escapeHTML(sub)}</span>` : ''}
     </button>`).join('')}</nav>`;
   const motionStatus = window.DirectorUIMotion?.status?.() || { preference: 'full', systemReduced: false };
@@ -1426,123 +1321,22 @@ function renderMembershipModal() {
       <div class="form-actions"><button type="button" class="button small" data-action="ux-workspace-save">保存偏好设置</button></div>
     </section>
   </div>`;
-  const ownerQuickBar = adminAvailable && !member.permanent ? `<section class="membership-admin-banner">
-    <div><strong>检测到本机管理员签发密钥</strong><small>无需复制识别码或手动导入，点一下立即为当前电脑开通永久会员。</small></div>
-    <button class="button small" data-action="membership-admin-self-activate">一键激活本机永久会员</button>
-  </section>` : '';
-  const activateView = `
-    <p class="membership-note">${accountAvailable ? '云端账号已启用。你可以登录账号，也可以继续使用电脑识别码和本机授权码。' : '当前安装使用本机授权码。无需注册或登录账号，按下面两步即可开通。'}</p>
-    ${ownerQuickBar}
-    ${member.bundledEdition ? '<p class="membership-note">此安装版本已附带永久会员，编辑和全部内置提示词均已解锁，无需激活或续费。AI 生成仍使用你自己配置的服务商和 API。</p>' : `<div class="membership-plans">${plans.map(([id, label, price, duration, note]) => `<article class="membership-plan ${member.plan === id ? 'current' : ''}"><span>${label}</span><strong>${price}</strong><small>${duration}<br>${note}</small></article>`).join('')}</div>`}
-    ${!templatesAvailable ? '<p class="membership-note">当前版本使用自行导入的要求文件，可在规则页面选择。</p>' : member.plan === 'free' && member.active ? '<p class="membership-note">免费试用期间可以编辑项目和使用自行导入的要求文件。</p>' : ''}
-    ${!member.canEdit ? '<p class="membership-note danger">会员已到期，项目仍可打开和阅读，但保存、修改、生成和内置提示词均已停止。</p>' : ''}
-    ${member.bundledEdition ? '' : `<div class="membership-activation">
-      <div class="field">
-        <label>第 1 步 · 复制本机识别码发给管理员</label>
-        <div class="membership-machine"><code>${escapeHTML(member.machineCode || '')}</code><button class="button secondary small" data-action="membership-copy-machine">复制识别码</button></div>
-      </div>
-      <div class="field">
-        <label>第 2 步 · 一键激活（支持直接复制微信聊天消息，或把 .dtlicense 拖进来）</label>
-        <div class="membership-quick-actions">
-          <button class="button" data-action="membership-paste-activate">从剪贴板一键粘贴并激活</button>
-          <button class="button secondary" data-action="membership-import">选择 .dtlicense 文件</button>
-          ${member.source === 'license' ? '<button class="button quiet small" data-action="membership-remove-license">移除当前授权</button>' : ''}
-        </div>
-        <div class="membership-dropzone" id="membership-dropzone" tabindex="0">
-          <strong>把 .dtlicense 授权文件拖到这里松手即激活</strong>
-          <span>自动识别授权码，无需手动改名或复制长串字符</span>
-        </div>
-      </div>
-      <details class="membership-manual-box">
-        <summary>手动粘贴激活码</summary>
-        <textarea id="membership-token" rows="3" placeholder="粘贴管理员发给你的激活码（支持附带微信聊天前后文字，系统会自动提取）"></textarea>
-        <div class="form-actions" style="margin-top:8px"><button class="button small" data-action="membership-activate">确认激活</button></div>
-      </details>
-    </div>`}`;
-  const issued = issuer.issued;
-  const issuerView = `<div class="membership-issuer-miniapp">
-    <section class="membership-admin-banner">
-      <div><strong>本机快速开通</strong><small>当前电脑识别码：<code>${escapeHTML(member.machineCode || '')}</code></small></div>
-      <button class="button small" data-action="membership-admin-self-activate">${member.permanent ? '重新签发本机管理员授权' : '一键激活本机永久会员'}</button>
-    </section>
-    <div class="membership-issuer-form">
-      <div class="field">
-        <label>1. 选择会员套餐</label>
-        <div class="membership-issuer-plans">${issuePlans.map(([id, label, price, note]) => `<button type="button" class="membership-plan-choice ${issuer.plan === id ? 'active' : ''}" data-action="membership-issuer-plan" data-plan="${id}"><strong>${label}</strong><span>${price} · ${note}</span></button>`).join('')}</div>
-      </div>
-      <div class="field">
-        <label>2. 对方电脑识别码</label>
-        <div class="membership-issuer-machine">
-          <input id="membership-issuer-machine" type="text" value="${inputValue(issuer.machineCode)}" placeholder="粘贴 DT-XXXXXX-XXXXXX-XXXXXX-XXXXXX" />
-          <button type="button" class="button quiet small" data-action="membership-issuer-paste-machine">从剪贴板填入</button>
-          <button type="button" class="button quiet small" data-action="membership-issuer-use-self">填本机</button>
-        </div>
-      </div>
-      <div class="grid two">
-        <div class="field"><label>会员称呼 / 备注（可选）</label><input id="membership-issuer-name" type="text" value="${inputValue(issuer.memberName)}" placeholder="如：微信好友名 / 团队成员" /></div>
-        ${issuer.plan === 'plus' ? `<div class="field"><label>开通月数</label><input id="membership-issuer-months" type="number" min="1" max="120" value="${inputValue(issuer.months || 1)}" /></div>`
-          : issuer.plan === 'pro' ? `<div class="field"><label>开通年数</label><input id="membership-issuer-years" type="number" min="1" max="20" value="${inputValue(issuer.years || 1)}" /></div>`
-          : `<div class="field"><label>有效期</label><input type="text" value="永久有效" readonly /></div>`}
-      </div>
-      <div class="form-actions" style="margin-top:10px">
-        <button class="button" data-action="membership-admin-issue">立即生成激活码</button>
-      </div>
-    </div>
-    ${issued ? `<section class="membership-issued-card">
-      <div class="membership-issued-head">
-        <div><strong>已签发：${escapeHTML(issued.planLabel)} · ${escapeHTML(issued.payload?.memberName || '')}</strong><small>绑定机器：<code>${escapeHTML(issued.payload?.machineCode || '')}</code> · ${issued.payload?.expiresAt ? `有效期至 ${formatMembershipDate(issued.payload.expiresAt)}` : '永久有效'}</small></div>
-        <span class="badge pass">已自检通过</span>
-      </div>
-      <textarea class="membership-issued-token" rows="2" readonly>${escapeHTML(issued.token || '')}</textarea>
-      <div class="form-actions">
-        <button class="button small" data-action="membership-admin-copy-token">一键复制激活码（发微信）</button>
-        <button class="button secondary small" data-action="membership-admin-save-file">保存为 .dtlicense 文件</button>
-      </div>
-    </section>` : ''}
-  </div>`;
-  let activePane = activateView;
-  if (activeTab === 'issuer') activePane = issuerView;
-  else if (activeTab === 'preferences') activePane = preferencesView;
-  else if (activeTab === 'shortcuts') activePane = keyboardShortcuts.renderSettings();
+  let activePane = preferencesView;
+  if (activeTab === 'shortcuts') activePane = keyboardShortcuts.renderSettings();
   else if (activeTab === 'remote') activePane = '<div id="remote-settings"></div>';
   else if (activeTab === 'updates') activePane = updateUI.settings();
-  else if (activeTab === 'account' && accountUI) activePane = accountUI.render();
-  const showIdentityBanner = activeTab === 'activate' || activeTab === 'account';
-  modalRoot.innerHTML = `<div class="modal-overlay membership-overlay"><div class="modal membership-modal settings-center-modal">
-    <div class="modal-head"><div><h2>会员与设置</h2></div><button class="modal-close" data-action="close-membership" aria-label="关闭会员与设置">×</button></div>
+  modalRoot.innerHTML = `<div class="modal-overlay settings-overlay"><div class="modal settings-modal settings-center-modal">
+    <div class="modal-head"><div><h2>设置</h2></div><button class="modal-close" data-action="close-settings" aria-label="关闭设置">×</button></div>
     <div class="settings-center-body">
       ${sideNav}
       <div class="settings-center-pane">
-        ${showIdentityBanner ? `<section class="membership-current ${member.active ? 'active' : 'expired'}"><div><span>当前身份</span><strong>${escapeHTML(member.planLabel || '读取中')}</strong><small>${escapeHTML(membershipValidityText(member))}</small></div><span class="membership-state">${member.canEdit ? '可编辑' : '只读'}</span></section>` : ''}
         ${activePane}
       </div>
     </div>
   </div></div>`;
-  if (activeTab === 'account') accountUI?.bindLiveHandlers(modalRoot);
   if (activeTab === 'shortcuts') keyboardShortcuts.bindSettings(modalRoot);
   if (activeTab === 'remote') window.bindRemoteSettings(modalRoot.querySelector('#remote-settings'),
     state.projects, state.project, window.directorApi, showToast);
-  const dropzone = modalRoot.querySelector('#membership-dropzone');
-  if (dropzone) {
-    dropzone.addEventListener('dragover', ev => { ev.preventDefault(); dropzone.classList.add('is-dragover'); });
-    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
-    dropzone.addEventListener('drop', async ev => {
-      ev.preventDefault();
-      dropzone.classList.remove('is-dragover');
-      const file = ev.dataTransfer?.files?.[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        state.membership = await window.directorApi.membershipActivate(text);
-        await refreshMembership();
-        state.membershipModalOpen = true;
-        render();
-        showToast(`已通过「${file.name}」激活会员！`);
-      } catch (error) {
-        showToast(error?.message || '拖入的文件不是有效授权。');
-      }
-    });
-  }
   window.DirectorUIMotion?.syncGlideTracks?.(modalRoot);
 }
 
@@ -1550,7 +1344,6 @@ function renderBuiltinTemplateModal() {
   const preview = state.builtinTemplatePreview;
   if (!preview) return;
   const tpl = preview.template || {};
-  const editable = membershipCanEdit();
   const canApply = Boolean(state.project && ['script', 'shotlist', 'prompt15', 'prompt30', 'seriesOutline'].includes(tpl.slot));
   modalRoot.innerHTML = `<div class="modal-overlay builtin-template-overlay" data-action="builtin-template-backdrop"><div class="modal builtin-template-modal" role="dialog" aria-modal="true" aria-labelledby="builtin-template-title">
     <div class="modal-head">
@@ -1564,11 +1357,11 @@ function renderBuiltinTemplateModal() {
       <button class="modal-close" data-action="close-builtin-template" aria-label="关闭提示词编辑">×</button>
     </div>
     <p class="hint" style="margin:0 0 10px">可直接修改下方正文；点击「保存自定义修改」后会保存在本机用户目录并在所有项目自动生效，随时可一键恢复原版默认。</p>
-    <textarea id="builtin-template-editor" class="builtin-template-content" aria-label="内置提示词正文" spellcheck="false" ${editable ? '' : 'readonly'}>${escapeHTML(preview.content || '')}</textarea>
+    <textarea id="builtin-template-editor" class="builtin-template-content" aria-label="内置提示词正文" spellcheck="false">${escapeHTML(preview.content || '')}</textarea>
     <div class="form-actions" style="margin-top:12px">
-      ${editable ? '<button class="button" data-action="save-builtin-template">保存自定义修改</button>' : ''}
-      ${editable && canApply ? '<button class="button secondary" data-action="save-and-use-builtin-template">保存并设为当前使用</button>' : ''}
-      ${editable && preview.customized ? '<button class="button quiet danger" data-action="reset-builtin-template">恢复原版默认</button>' : ''}
+      <button class="button" data-action="save-builtin-template">保存自定义修改</button>
+      ${canApply ? '<button class="button secondary" data-action="save-and-use-builtin-template">保存并设为当前使用</button>' : ''}
+      ${preview.customized ? '<button class="button quiet danger" data-action="reset-builtin-template">恢复原版默认</button>' : ''}
       <button class="button secondary" data-action="copy-builtin-template">复制内容</button>
       <button class="button quiet" data-action="close-builtin-template">关闭</button>
     </div>
@@ -1576,29 +1369,15 @@ function renderBuiltinTemplateModal() {
 }
 
 function renderBuiltinTemplateLibrary() {
-  if (state.membership?.builtinTemplatesAvailable === false) return '';
-  if (!membershipCanUseBuiltinTemplates()) {
-    return `<article class="card builtin-library locked"><div class="card-title"><div><h2>内置提示词库</h2><p class="hint">共 10 份生产提示词</p></div><span class="badge">付费会员专享</span></div><p>免费会员不能读取或使用内置提示词。Plus、Pro、永久会员、开发者和管理员可全部使用。</p><button class="button" data-action="open-membership">查看会员方案</button></article>`;
-  }
   const templates = state.builtinTemplates || [];
   const current = normalizeWorkflowTemplates(state.project?.workflowTemplates);
   const activeSlots = ['seriesOutline', 'script', 'shotlist', current.promptMode === '15' ? 'prompt15' : 'prompt30'];
   const categories = { script: 'script', shotlist: 'storyboard', prompt15: 'shared', prompt30: 'shared' };
   const currentIds = new Set(activeSlots.filter((slot) => !categories[slot] || !(state.project?.ruleDocuments || []).some((doc) => doc.category === categories[slot] && doc.enabled !== false)).map((slot) => current[slot]?.id).filter(Boolean));
   const categoryLabel = { planning: '前期规划', script: '原文转剧本', shotlist: '剧本转分镜', prompt: '分镜转提示词' };
-  return `<article class="card builtin-library"><div class="card-title"><div><h2>内置提示词库</h2><p class="hint">点击「查看 / 自定义」可在线改写并保存，支持随时恢复原版默认。</p></div><span class="badge pass">会员已解锁 · 可自定义</span></div><div class="builtin-template-grid">${templates.map((item) => `<div class="builtin-template-row ${currentIds.has(item.id) ? 'current' : ''}"><div><span>${escapeHTML(categoryLabel[item.category] || item.category)}${item.customized ? ' · <b class="builtin-custom-tag">已自定义</b>' : ''}</span><strong>${escapeHTML(item.label)}</strong><small>${currentIds.has(item.id) ? '当前使用' : escapeHTML(item.name)}</small></div><div class="form-actions"><button class="button quiet small" data-action="preview-builtin-template" data-template-id="${escapeHTML(item.id)}">查看 / 自定义</button>${item.slot === 'duration' ? '<span class="hint">规划参考</span>' : `<button class="button secondary small" data-action="use-builtin-template" data-template-id="${escapeHTML(item.id)}">${currentIds.has(item.id) ? '使用中' : (item.slot === 'seriesOutline' ? '设为大纲模板' : '用于生成')}</button>`}</div></div>`).join('')}</div></article>`;
+  return `<article class="card builtin-library"><div class="card-title"><div><h2>内置提示词库</h2><p class="hint">点击「查看 / 自定义」可在线改写并保存，支持随时恢复原版默认。</p></div><span class="badge pass">本地可用 · 可自定义</span></div><div class="builtin-template-grid">${templates.map((item) => `<div class="builtin-template-row ${currentIds.has(item.id) ? 'current' : ''}"><div><span>${escapeHTML(categoryLabel[item.category] || item.category)}${item.customized ? ' · <b class="builtin-custom-tag">已自定义</b>' : ''}</span><strong>${escapeHTML(item.label)}</strong><small>${currentIds.has(item.id) ? '当前使用' : escapeHTML(item.name)}</small></div><div class="form-actions"><button class="button quiet small" data-action="preview-builtin-template" data-template-id="${escapeHTML(item.id)}">查看 / 自定义</button>${item.slot === 'duration' ? '<span class="hint">规划参考</span>' : `<button class="button secondary small" data-action="use-builtin-template" data-template-id="${escapeHTML(item.id)}">${currentIds.has(item.id) ? '使用中' : (item.slot === 'seriesOutline' ? '设为大纲模板' : '用于生成')}</button>`}</div></div>`).join('')}</div></article>`;
 }
 
-function applyMembershipAccess() {
-  if (membershipCanEdit()) return;
-  appRoot.querySelectorAll('textarea[data-bind], input[data-bind], select[data-bind], [data-document-format], [data-rule-id], [data-reference-id], [data-reference-format-id], [data-asset-id]').forEach((control) => {
-    if (control.matches('textarea,input[type="text"],input[type="number"]')) control.readOnly = true;
-    else control.disabled = true;
-  });
-  appRoot.querySelectorAll('[data-action]').forEach((button) => {
-    if (!membershipSafeActions.has(button.dataset.action)) button.disabled = true;
-  });
-}
 
 window.directorApi.onWorkspaceChanged(event => {
   if (event.type === 'asset-archive' && state.view === 'assets' && projectPathKey(event.projectPath) === projectPathKey(state.project?.projectPath)) {
@@ -1619,20 +1398,8 @@ const workspaceUI = window.createWorkspaceUI({ state, api: window.directorApi, r
   toast: showToast, reviewUI: () => reviewUI, applyDocument: applyOpenedDocument,
   appendFile: appendFolderFile, syncEpisode: syncActiveEpisode, refreshHighlights: refreshHighlightedEditors, isComposing: () => compositionActive });
 
-async function refreshMembership({ loadTemplates = true } = {}) {
-  state.membership = await window.directorApi.membershipStatus();
-  if (window.directorApi.membershipAdminStatus) {
-    try { state.membershipAdmin = await window.directorApi.membershipAdminStatus(); }
-    catch { state.membershipAdmin = { available: false }; }
-  }
-  if (window.directorApi.accountStatus) {
-    try { state.account = await window.directorApi.accountStatus(); }
-    catch { state.account = null; }
-  }
-  if (loadTemplates) {
-    state.builtinTemplates = membershipCanUseBuiltinTemplates() ? await window.directorApi.builtinTemplates() : [];
-  }
-  return state.membership;
+async function loadBuiltinTemplates() {
+  state.builtinTemplates = await window.directorApi.builtinTemplates();
 }
 
 function renderShell(content, { liveEditor = null } = {}) {
@@ -1646,7 +1413,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const preferences = readWorkspacePreferences();
   const nav = views.filter(([id]) => preferences.pinOptionalTools || !optionalWorkspaceViews.has(id)).map(renderNavItem).join('')
     + (!preferences.pinOptionalTools ? `<details class="optional-tools" ${optionalWorkspaceViews.has(state.view) ? 'open' : ''}><summary>更多工具 <span>2</span></summary>${views.filter(([id]) => optionalWorkspaceViews.has(id)).map(renderNavItem).join('')}</details>` : '')
-    + '<button class="nav-settings-button" data-action="open-membership">会员与授权</button>';
+    + '';
   const sidebarChecks = state.project && state.view === 'script'
     ? renderScriptChecks('sidebar')
     : state.project && state.view === 'shotlist'
@@ -1667,11 +1434,6 @@ function renderShell(content, { liveEditor = null } = {}) {
   ];
   const themeSwitcher = `<div class="theme-switcher" role="group" aria-label="界面主题">${themeOptions.map(([id, label, title]) => `<button type="button" class="theme-choice ${state.uiTheme === id ? 'active' : ''}" data-action="set-ui-theme" data-theme="${id}" title="${title}" aria-pressed="${state.uiTheme === id}"><span class="theme-swatch ${id}" aria-hidden="true"></span>${label}</button>`).join('')}</div>`;
   const apiBatchRunning = state.apiBatch?.status === 'running';
-  const membershipBanner = state.membership && !state.membership.canEdit
-    ? `<div class="membership-banner expired"><strong>会员已到期，当前为只读模式。</strong><span>${escapeHTML(state.membership.reason || '请续费或导入有效授权。')}</span><button class="button small" data-action="open-membership">开通会员</button></div>`
-    : state.membership?.plan === 'free'
-      ? `<div class="membership-banner trial"><strong>免费试用剩余 ${state.membership.remainingDays ?? 0} 天</strong><span>${state.membership.builtinTemplatesAvailable ? '基础编辑可用。内置提示词需要 Plus、Pro 或永久会员。' : '可编辑项目和使用自行导入的要求文件。'}</span><button class="button quiet small" data-action="open-membership">查看会员</button></div>`
-      : '';
   const apiTaskDock = apiBatchRunning && state.apiBatchMinimized
     ? `<aside class="api-task-dock" aria-live="polite"><div><strong data-api-batch-dock-title>${state.apiBatch.stopRequested ? '正在停止 API 批量任务…' : 'API 批量任务在后台运行'}</strong><span data-api-batch-dock-status>第 ${state.apiBatch.currentEpisode ? directorEpisodeSlots.label(state.project, state.apiBatch.currentEpisode) : '—'} 集 · ${state.apiBatch.completed?.length || 0} 集已完成</span></div><div class="form-actions"><button class="button secondary small" data-action="ai-batch-show">查看进度</button><button class="button danger small" data-action="ai-batch-stop" ${state.apiBatch.stopRequested ? 'disabled' : ''}>${state.apiBatch.stopRequested ? '正在停止…' : '立即停止'}</button></div></aside>`
     : '';
@@ -1682,17 +1444,7 @@ function renderShell(content, { liveEditor = null } = {}) {
   const select = `<select class="project-select" id="project-switch" aria-label="切换最近项目" title="${escapeHTML(state.project?.projectPath || '选择最近项目')}"><option value="">选择项目</option>${projectOptions}</select>`;
   const status = `<span id="workspace-save-state" role="status" aria-live="polite">${renderSaveState()}</span>`;
   const screeningEntry = `<button class="button secondary small" data-action="screening-show" aria-haspopup="dialog">项目初审</button>`;
-  const acc = state.account || accountUI?.state?.status || null;
-  const accountAvailable = acc?.configured === true;
-  const accName = accountAvailable
-    ? (acc?.authenticated ? (String(acc.accountLabel || '').split('@')[0].slice(0, 12) || '已登录') : '账号登录')
-    : '会员';
-  const hubAction = accountAvailable ? 'open-account' : 'open-membership';
-  const hubTitle = accountAvailable && acc?.authenticated
-    ? `已登录：${acc.accountLabel} · ${membershipStatusText()}`
-    : `打开会员与设置（${membershipStatusText()}）`;
-  const accountHub = `<button class="membership-chip account-hub-btn ${state.membership?.canEdit ? 'active' : 'expired'} ${acc?.authenticated ? 'is-signed-in' : ''}" data-action="${hubAction}" aria-haspopup="dialog" title="${escapeHTML(hubTitle)}"><span class="account-hub-name">${escapeHTML(accName)}</span><span class="account-hub-sep" aria-hidden="true">·</span><span class="account-hub-plan">${escapeHTML(membershipStatusText())}</span></button>`;
-  const globalEntries = `${accountHub}${screeningEntry}`;
+  const globalEntries = screeningEntry;
   const commands = `<button class="button secondary small" data-action="open-projects">打开项目</button><button class="button secondary small" data-action="new-project">新建</button><button class="button secondary small" data-action="ux-workspace-settings">设置</button><button class="button secondary small" data-action="assistant-open">导演助手</button><button class="button small" data-view="generate" ${state.project ? '' : 'disabled'}>生成</button>`;
   const standardBar = (extra = '') => `<div class="topbar-row">${select}<div class="top-actions">${status}${extra}${commands}</div></div>${workspaceUI.renderBar()}`;
   const projectHeader = reviewHeader
@@ -1701,17 +1453,16 @@ function renderShell(content, { liveEditor = null } = {}) {
   const shellMarkup = `
     <div class="shell ${state.project ? '' : 'is-empty-shell'} ${editorWorkspaceKind() ? 'editor-shell' : ''} ${state.view.startsWith('html-') ? 'html-shell' : ['project','source','editor','outline','script','shotlist','storyboard'].includes(state.view) ? '' : 'compact-shell'} ${interfaceIsLocked() ? 'locked' : ''}" style="--sidebar-width: ${state.sidebarWidth}px">
       <aside class="sidebar">
-          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(state.membership?.version || window.directorRuntimeInfo?.patch || '0.1.23')}</div></div></div>
+          <div class="brand"><div class="brand-mark"><img src="../assets/brand-v008/logo-display.png" alt="" /></div><div><div class="brand-name">导演台剧场</div><div class="brand-subtitle">DIRECTOR THEATER · V${escapeHTML(window.directorRuntimeInfo?.patch || '0.1.24')}</div></div></div>
         <nav class="nav" aria-label="导演台功能">${nav}</nav>
         <div class="sidebar-bottom">
           ${sidebarChecks ? `<div class="sidebar-check-slot">${renderLocalCheckContext(state.view)}${sidebarChecks}</div>` : ''}
           ${state.project ? renderFrogAssistant() : ''}
-          <div class="sidebar-foot">${escapeHTML(membershipStatusText())}<br>本地项目与可追溯版本</div>
+          <div class="sidebar-foot">本地工作台<br>项目与可追溯版本</div>
         </div>
         <div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-label="调整左侧栏宽度" aria-orientation="vertical" aria-valuemin="${SIDEBAR_WIDTH_MIN}" aria-valuemax="${SIDEBAR_WIDTH_MAX}" aria-valuenow="${state.sidebarWidth}" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
       </aside>
       <main class="main">
-        ${membershipBanner}
         <div class="topbar">
           ${projectHeader}
           ${episodeRail}
@@ -1753,9 +1504,8 @@ function renderEmpty() {
   assistantUI.afterRender();
   window.DirectorUIMotion?.afterRender(state.project ? state.view : 'welcome');
   observeTopbar();
-  applyMembershipAccess();
   if (projectScreeningUI.isOpen()) projectScreeningUI.render(modalRoot);
-  else if (state.membershipModalOpen) renderMembershipModal();
+  else if (state.settingsModalOpen) renderSettingsModal();
   else if (state.builtinTemplatePreview) renderBuiltinTemplateModal();
   else if (state.actionDialog) renderActionDialog();
   else if (state.projectWizard) renderProjectWizard();
@@ -3462,7 +3212,7 @@ function renderRecentProjectRows() {
 
 function renderProjectChooser() {
   state.projectChooserOpen = true;
-  modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal project-chooser-modal"><div class="modal-head"><div><div class="eyebrow">项目入口</div><h2>打开项目</h2></div><button class="modal-close" data-action="close-projects" aria-label="关闭">×</button></div><div class="project-chooser-actions"><button class="project-entry" data-action="adopt-folder"><span class="project-entry-icon">文件夹</span><strong>打开已有项目文件夹</strong><span>自动识别 00 原文、02 大纲、03 剧本等目录。</span></button>${membershipCanEdit() ? `<button class="project-entry" data-action="new-project-from-file"><span class="project-entry-icon">文件</span><strong>从一个文件新建</strong><span>选原文、Markdown 或 Word 后继续填写项目资料。</span></button><button class="project-entry" data-action="new-project"><span class="project-entry-icon">新建</span><strong>空白项目</strong><span>只填名称，其他步骤都能跳过。</span></button>` : ''}</div><section class="recent-projects project-history"><div class="project-history-heading"><h3>最近项目 · ${state.projects.length}</h3><button class="button quiet small" data-history-action data-action="forget-all-projects" ${!state.projects.length || state.projectHistoryBusy ? 'disabled' : ''}>清空记录</button></div><p class="hint">完成的项目可以从这里移除记录，原文件夹、剧本和素材都会保留；以后仍可重新打开。</p><div class="project-history-tools"><input id="recent-project-search" aria-label="搜索最近项目" placeholder="按项目名称或文件夹搜索" value="${inputValue(state.projectHistoryQuery)}" /></div><div id="recent-project-rows">${renderRecentProjectRows()}</div></section></div></div>`;
+  modalRoot.innerHTML = `<div class="modal-overlay"><div class="modal project-chooser-modal"><div class="modal-head"><div><div class="eyebrow">项目入口</div><h2>打开项目</h2></div><button class="modal-close" data-action="close-projects" aria-label="关闭">×</button></div><div class="project-chooser-actions"><button class="project-entry" data-action="adopt-folder"><span class="project-entry-icon">文件夹</span><strong>打开已有项目文件夹</strong><span>自动识别 00 原文、02 大纲、03 剧本等目录。</span></button><button class="project-entry" data-action="new-project-from-file"><span class="project-entry-icon">文件</span><strong>从一个文件新建</strong><span>选原文、Markdown 或 Word 后继续填写项目资料。</span></button><button class="project-entry" data-action="new-project"><span class="project-entry-icon">新建</span><strong>空白项目</strong><span>只填名称，其他步骤都能跳过。</span></button></div><section class="recent-projects project-history"><div class="project-history-heading"><h3>最近项目 · ${state.projects.length}</h3><button class="button quiet small" data-history-action data-action="forget-all-projects" ${!state.projects.length || state.projectHistoryBusy ? 'disabled' : ''}>清空记录</button></div><p class="hint">完成的项目可以从这里移除记录，原文件夹、剧本和素材都会保留；以后仍可重新打开。</p><div class="project-history-tools"><input id="recent-project-search" aria-label="搜索最近项目" placeholder="按项目名称或文件夹搜索" value="${inputValue(state.projectHistoryQuery)}" /></div><div id="recent-project-rows">${renderRecentProjectRows()}</div></section></div></div>`;
 }
 
 async function forgetRecentProjects(ids) {
@@ -4275,10 +4025,9 @@ function render() {
     }
     reviewUI.restoreNavigation();
   }
-  applyMembershipAccess();
   void aiRefreshMagpieReasoning();
   if (projectScreeningUI.isOpen()) projectScreeningUI.render(modalRoot);
-  else if (state.membershipModalOpen) renderMembershipModal();
+  else if (state.settingsModalOpen) renderSettingsModal();
   else if (state.builtinTemplatePreview) renderBuiltinTemplateModal();
   else if (state.apiBatch && !state.apiBatchMinimized) renderApiBatchModal();
   else if (state.workflowBatchDraft && (!state.workflowRunning || interfaceIsLocked())) renderWorkflowBatchModal();
@@ -4305,7 +4054,7 @@ document.addEventListener('toggle', (event) => {
 }, true);
 
 function syncBoundInput(target, { committed = false } = {}) {
-  if (!membershipCanEdit() || !state.project || !target.matches?.('[data-bind]') || !inputOwnerMatches(target)) return;
+  if (!state.project || !target.matches?.('[data-bind]') || !inputOwnerMatches(target)) return;
   const value = target.type === 'number' ? Number(target.value) : target.value;
   const previous = getPath(state.project, target.dataset.bind);
   const changed = typeof value === 'string' && typeof previous === 'string'
@@ -4353,7 +4102,6 @@ document.addEventListener('input', (event) => {
     if (view) compositionViews.set(target, { ...view, useNative: true });
   }
   compositionActive = editorComposition.busy();
-  if (!membershipCanEdit() && target.matches('[data-bind],[data-asset-id]')) return;
   if (target.id === 'document-find-query') renderDocumentFindResults();
   if (state.actionDialog?.type === 'find-replace' && !state.actionDialog.preview) {
     if (target.id === 'find-replace-find') state.actionDialog.needle = target.value;
@@ -4505,7 +4253,6 @@ async function handleAppKeydown(event) {
     if (!event.repeat) return openDocumentFind(state.view);
     return;
   }
-  if (!membershipCanEdit()) return;
   if (action === 'format-bold' && target.matches?.('textarea[data-highlight-layer]')) {
     event.preventDefault();
     if (event.repeat) return;
@@ -4553,11 +4300,6 @@ async function handleAppChange(event) {
   if (event.target.closest('.screening-center')) return projectScreeningUI.change(event.target);
   if (assetBatchUI.handleChange(event)) return;
   if (event.target.matches('[data-template-slot]')) {
-    if (!membershipCanUseBuiltinTemplates()) {
-      state.membershipModalOpen = true;
-      render();
-      return showToast('内置提示词需要 Plus、Pro、永久会员、开发者或管理员。');
-    }
     const selected = await window.directorApi.selectBuiltinTemplate(event.target.value);
     const slot = event.target.dataset.templateSlot;
     state.project.workflowTemplates = normalizeWorkflowTemplates(state.project.workflowTemplates);
@@ -4567,7 +4309,6 @@ async function handleAppChange(event) {
     render();
     return showToast(`已启用内置提示词：${selected.label || selected.name}`);
   }
-  if (!membershipCanEdit() && event.target.matches('[data-bind],[data-document-format],[data-rule-id],[data-reference-id],[data-reference-format-id],[data-asset-id]')) return;
   if (event.target.id === 'ai-provider') { aiProviderChanged(); return; }
   if (['ai-model', 'ai-base-url', 'ai-api-key', 'ai-magpie-reasoning-effort'].includes(event.target.id) && document.querySelector('#ai-magpie-reasoning-effort')) {
     state.aiConfigDraft = aiReadConfigInputs();
@@ -4656,20 +4397,7 @@ document.addEventListener('change', (event) => {
   void handleAppChange(event).catch(reportRendererFailure);
 });
 
-let settingsRefreshToken;
-function showSettingsNow(tab, loadDevices) {
-  const token = settingsRefreshToken = {};
-  const targetTab = tab === 'account' && !accountServiceConfigured() ? 'activate' : tab;
-  state.membershipTab = targetTab;
-  state.membershipModalOpen = true;
-  renderMembershipModal();
-  if (targetTab === 'account') void window.directorApi.accountSyncLease?.('panel').catch(() => {});
-  void Promise.all([refreshMembership({loadTemplates:false}), accountUI?.refresh?.({loadDevices})])
-    .then(() => {
-      if (settingsRefreshToken === token && state.membershipModalOpen && state.membershipTab === targetTab
-        && !modalRoot.querySelector('input:focus,textarea:focus,select:focus')) renderMembershipModal();
-    }).catch(reportRendererFailure);
-}
+function showSettingsNow(tab = 'preferences') { state.settingsTab = settingsTabs.includes(tab) ? tab : 'preferences'; state.settingsModalOpen = true; renderSettingsModal(); }
 
 async function handleAppClick(event) {
   const button = event.target.closest('[data-action], [data-view]');
@@ -4680,142 +4408,13 @@ async function handleAppClick(event) {
   if (requestedAction?.startsWith('screening-')) return projectScreeningUI.action(requestedAction, button);
   if (requestedAction?.startsWith('ux-')) return handleUsabilityAction(requestedAction, button);
   if (requestedAction?.startsWith('workspace-')) return workspaceUI.action(requestedAction, button);
-  if(requestedAction?.startsWith('assistant-'))return assistantUI.action(requestedAction,button);
-  if(requestedAction?.startsWith('director-'))return directorUI.action(requestedAction,button);
-  if(requestedAction?.startsWith('html-'))return htmlLibraryUI.action(requestedAction,button);
-  if(requestedAction?.startsWith('flow-')||requestedAction?.startsWith('quality-'))return automationUI.action(requestedAction);
-  if (requestedAction === 'open-account') return showSettingsNow(accountServiceConfigured() ? 'account' : 'activate', accountServiceConfigured());
-  if (requestedAction === 'open-membership') return showSettingsNow('activate', false);
-  if (requestedAction === 'close-membership') {
-    state.membershipModalOpen = false;
-    closeModal();
-    return;
-  }
-  if (requestedAction === 'membership-tab') {
-    const requestedTab = button.dataset.tab;
-    state.membershipTab = [...settingsTabs, 'issuer'].includes(requestedTab) ? requestedTab : 'activate';
-    if (state.membershipTab === 'account' && !accountServiceConfigured()) state.membershipTab = 'activate';
-    if (state.membershipTab === 'account') return showSettingsNow('account', true);
-    renderMembershipModal();
-    return;
-  }
-  if (requestedAction?.startsWith('account-') && accountUI) {
-    await accountUI.handleAction(requestedAction, button, modalRoot);
-    return;
-  }
-  if (requestedAction === 'membership-copy-machine') {
-    await window.directorApi.productionCopy(state.membership?.machineCode || '');
-    window.DirectorUIMotion?.pulseDone?.(button, { label: '已复制' });
-    return showToast('电脑识别码已复制。');
-  }
-  if (requestedAction === 'membership-paste-activate') {
-    state.membership = await window.directorApi.membershipPasteActivate();
-    await refreshMembership();
-    state.membershipModalOpen = true;
-    render();
-    return showToast('已从剪贴板一键激活会员！');
-  }
-  if (requestedAction === 'membership-activate') {
-    const token = document.querySelector('#membership-token')?.value.trim();
-    if (!token) {
-      window.DirectorUIMotion?.shake('#membership-token');
-      document.querySelector('#membership-token')?.focus();
-      return showToast('请先粘贴激活码。');
-    }
-    state.membership = await window.directorApi.membershipActivate(token);
-    await refreshMembership();
-    state.membershipModalOpen = true;
-    render();
-    return showToast('会员激活成功。');
-  }
-  if (requestedAction === 'membership-import') {
-    const activated = await window.directorApi.membershipImport();
-    if (!activated) return;
-    await refreshMembership();
-    state.membershipModalOpen = true;
-    render();
-    return showToast('授权文件已导入。');
-  }
-  if (requestedAction === 'membership-remove-license') {
-    if (!await window.directorConfirm('移除当前授权后，将恢复为当前电脑的免费试用状态。继续吗？')) return;
-    state.membership = await window.directorApi.membershipRemoveLicense();
-    await refreshMembership();
-    state.membershipModalOpen = true;
-    render();
-    return showToast('当前授权已移除。');
-  }
-  if (requestedAction === 'membership-admin-self-activate') {
-    await window.directorApi.membershipAdminSelfActivate('admin');
-    await refreshMembership();
-    state.membershipModalOpen = true;
-    render();
-    return showToast('本机永久管理员会员已激活！');
-  }
-  if (requestedAction === 'membership-issuer-plan') {
-    const syncIssuerInputs = () => {
-      const m = document.querySelector('#membership-issuer-machine');
-      const n = document.querySelector('#membership-issuer-name');
-      const mo = document.querySelector('#membership-issuer-months');
-      const yr = document.querySelector('#membership-issuer-years');
-      if (m) state.membershipIssuer.machineCode = m.value.trim();
-      if (n) state.membershipIssuer.memberName = n.value.trim();
-      if (mo) state.membershipIssuer.months = Math.max(1, Number(mo.value) || 1);
-      if (yr) state.membershipIssuer.years = Math.max(1, Number(yr.value) || 1);
-    };
-    syncIssuerInputs();
-    state.membershipIssuer.plan = button.dataset.plan || 'lifetime';
-    renderMembershipModal();
-    return;
-  }
-  if (requestedAction === 'membership-issuer-use-self') {
-    state.membershipIssuer.machineCode = state.membership?.machineCode || '';
-    renderMembershipModal();
-    return;
-  }
-  if (requestedAction === 'membership-issuer-paste-machine') {
-    const text = await window.directorApi.membershipReadClipboard();
-    const match = String(text || '').toUpperCase().match(/DT-(?:[0-9A-F]{6}-){3}[0-9A-F]{6}/);
-    state.membershipIssuer.machineCode = match ? match[0] : String(text || '').trim();
-    renderMembershipModal();
-    return showToast(match ? '已自动识别并填入电脑识别码。' : '已粘贴剪贴板内容，请核对识别码格式。');
-  }
-  if (requestedAction === 'membership-admin-issue') {
-    const machineInput = document.querySelector('#membership-issuer-machine');
-    const nameInput = document.querySelector('#membership-issuer-name');
-    const monthsInput = document.querySelector('#membership-issuer-months');
-    const yearsInput = document.querySelector('#membership-issuer-years');
-    const machineCode = (machineInput?.value ?? state.membershipIssuer.machineCode ?? '').trim();
-    const memberName = (nameInput?.value ?? state.membershipIssuer.memberName ?? '').trim();
-    const months = Math.max(1, Number(monthsInput?.value || state.membershipIssuer.months) || 1);
-    const years = Math.max(1, Number(yearsInput?.value || state.membershipIssuer.years) || 1);
-    state.membershipIssuer = { ...state.membershipIssuer, machineCode, memberName, months, years };
-    if (!machineCode) {
-      window.DirectorUIMotion?.shake('#membership-issuer-machine');
-      machineInput?.focus();
-      return showToast('请先填写或粘贴对方的电脑识别码。');
-    }
-    const issued = await window.directorApi.membershipAdminIssue({
-      plan: state.membershipIssuer.plan || 'lifetime',
-      machineCode, memberName, months, years
-    });
-    state.membershipIssuer.issued = issued;
-    renderMembershipModal();
-    return showToast(`已生成 ${issued.planLabel} 激活码，可直接复制发微信或保存文件。`);
-  }
-  if (requestedAction === 'membership-admin-copy-token') {
-    const token = state.membershipIssuer?.issued?.token;
-    if (!token) return showToast('请先生成激活码。');
-    await window.directorApi.productionCopy(token);
-    window.DirectorUIMotion?.pulseDone?.(button, { label: '已复制' });
-    return showToast('激活码已复制，直接发给对方一键粘贴即可激活。');
-  }
-  if (requestedAction === 'membership-admin-save-file') {
-    const issued = state.membershipIssuer?.issued;
-    if (!issued?.token) return showToast('请先生成激活码。');
-    const saved = await window.directorApi.membershipAdminSaveFile({ token: issued.token, suggestedFileName: issued.suggestedFileName });
-    if (saved) showToast(`已保存授权文件：${saved.fileName}`);
-    return;
-  }
+  if (requestedAction?.startsWith('assistant-')) return assistantUI.action(requestedAction, button);
+  if (requestedAction?.startsWith('director-')) return directorUI.action(requestedAction, button);
+  if (requestedAction?.startsWith('html-')) return htmlLibraryUI.action(requestedAction, button);
+  if (requestedAction?.startsWith('flow-') || requestedAction?.startsWith('quality-')) return automationUI.action(requestedAction);
+  if (requestedAction === 'open-settings') return showSettingsNow();
+  if (requestedAction === 'close-settings') { state.settingsModalOpen = false; closeModal(); return; }
+  if (requestedAction === 'settings-tab') { state.settingsTab = settingsTabs.includes(button.dataset.tab) ? button.dataset.tab : 'preferences'; renderSettingsModal(); return; }
   if (requestedAction === 'builtin-template-backdrop') {
     const overlay = document.querySelector('#modal-root .builtin-template-overlay');
     if (event.target !== overlay || button !== overlay) return;
@@ -4917,11 +4516,6 @@ async function handleAppClick(event) {
   }
   const action = button.dataset.action;
   if (action === 'ui-toggle-password') return;
-  if (!membershipCanEdit() && !membershipSafeActions.has(action)) {
-    state.membershipModalOpen = true;
-    render();
-    return showToast('会员已到期，当前只能阅读。');
-  }
   if (action?.startsWith('asset-batch-')) return assetBatchUI.action(action, button, event);
   if (action?.startsWith('ai-') && await handleAiAction(action, button)) return;
   if (action?.startsWith('review-')) return reviewUI.action(action.slice(7), button);
@@ -4935,7 +4529,7 @@ async function handleAppClick(event) {
       const active=choice.dataset.theme===state.uiTheme;
       choice.classList.toggle('active',active);choice.setAttribute('aria-pressed',String(active));
     });
-    if (state.membershipModalOpen) renderMembershipModal();
+    if (state.settingsModalOpen) renderSettingsModal();
     window.DirectorUIMotion?.syncGlideTracks?.();
     showToast(state.uiTheme === 'dark' ? '已切换为黑色夜间主题。' : state.uiTheme === 'morandi' ? '已切换为莫兰迪护眼主题。' : '已切换为明亮主题。');
     return;
@@ -5429,56 +5023,7 @@ window.addEventListener('beforeunload', event => {
     window.directorApi.onProjectNotice?.(notice => {
       if (notice?.message) showToast(notice.message);
     });
-    window.directorApi.onAccountUpdated?.(async event => {
-      await refreshMembership();
-      await accountUI?.refresh?.({ loadDevices: true }).catch(() => {});
-      if (event?.ok && event?.status?.accountLabel) {
-        if (accountUI?.state) {
-          accountUI.state.notice = `已通过官网完成登录：${event.status.accountLabel}`;
-          accountUI.state.error = '';
-          accountUI.state.awaitingBrowserAuth = false;
-        }
-        showToast(`官网授权登录成功：${event.status.accountLabel}`);
-      } else if (event?.error) {
-        if (accountUI?.state) accountUI.state.error = event.error;
-        showToast(event.error);
-      }
-      render();
-      if (state.membershipModalOpen) renderMembershipModal();
-    });
-    window.directorApi.onAccountLeaseUpdated?.(async ({ status, membership }) => {
-      const editChanged = membership?.canEdit !== state.membership?.canEdit;
-      const templatesChanged = membership?.canUseBuiltinTemplates !== state.membership?.canUseBuiltinTemplates;
-      state.account = status;
-      state.membership = membership;
-      const loginChanged = accountUI?.applyLeaseUpdate(status);
-      const editing = compositionActive || document.activeElement?.matches('input,textarea,select');
-      if (editChanged && !editing) render();
-      else {
-        const hub = document.querySelector('.account-hub-btn');
-        if (hub) {
-          hub.classList.toggle('is-signed-in', status.authenticated);
-          hub.classList.toggle('active', Boolean(membership?.canEdit));
-          hub.classList.toggle('expired', !membership?.canEdit);
-          hub.querySelector('.account-hub-plan').textContent = membershipStatusText();
-          hub.querySelector('.account-hub-name').textContent = status.displayName || status.accountLabel || '账号';
-          hub.title = membershipStatusText();
-        }
-        const identityBanner = modalRoot.querySelector('.membership-current');
-        if (identityBanner && membership) {
-          identityBanner.classList.toggle('active', Boolean(membership.active));
-          identityBanner.classList.toggle('expired', !membership.active);
-          identityBanner.querySelector('strong').textContent = membership.planLabel;
-          identityBanner.querySelector('small').textContent = membershipValidityText(membership);
-          identityBanner.querySelector('.membership-state').textContent = membership.canEdit ? '可编辑' : '只读';
-        }
-        if (state.membershipModalOpen && (loginChanged || (state.membershipTab !== 'account' && !editing))) renderMembershipModal();
-      }
-      if (templatesChanged) {
-        state.builtinTemplates = membershipCanUseBuiltinTemplates() ? await window.directorApi.builtinTemplates().catch(() => []) : [];
-      }
-    });
-    window.addEventListener('online', () => { void window.directorApi.accountSyncLease?.('online').catch(() => {}); });
+
     const runtime = await window.directorApi.runtimeInfo?.();
     window.directorRuntimeInfo = runtime;
     if (runtime?.compatGpu) {
@@ -5495,9 +5040,9 @@ window.addEventListener('beforeunload', event => {
     });
     aiInitBatchEvents();
     // Parallelize independent boot IPCs and never block first paint on local Magpie HTTP probing.
-    const [workspaceBootstrap, _membership, projectsList, storeNotice] = await Promise.all([
+    const [workspaceBootstrap, _templates, projectsList, storeNotice] = await Promise.all([
       workspaceUI.initialize(),
-      refreshMembership(),
+      loadBuiltinTemplates(),
       window.directorApi.listProjects(),
       window.directorApi.projectStoreStatus?.()
     ]);
@@ -5535,24 +5080,8 @@ window.addEventListener('beforeunload', event => {
     dismissStartupSplash();
     if (workspaceBootstrap.number === 1) void updateUI.showStartupNotes();
     if (startupOpenNotice) showToast(startupOpenNotice);
-    window.setInterval(async () => {
-      try {
-        const previous = state.membership;
-        const current = await window.directorApi.membershipStatus();
-        const changed = previous?.canEdit !== current.canEdit
-          || previous?.canUseBuiltinTemplates !== current.canUseBuiltinTemplates
-          || previous?.remainingDays !== current.remainingDays
-          || previous?.plan !== current.plan;
-        state.membership = current;
-        if (!current.canUseBuiltinTemplates) state.builtinTemplates = [];
-        if (changed) render();
-      } catch (error) {
-        console.warn('会员状态刷新失败：', error?.message || error);
-      }
-    }, 60000);
   } catch (error) {
     appRoot.innerHTML = `<div class="empty" style="margin:40px"><h2>启动失败</h2><p>${escapeHTML(error.message || String(error))}</p></div>`;
     dismissStartupSplash();
   }
 })();
-

@@ -13,7 +13,6 @@ function areaFor(file) {
   if (/remote/.test(file)) return '远程访问';
   if (/release-/.test(file)) return '软件更新';
   if (/asset|image-/.test(file)) return '素材与生图';
-  if (/account|membership|entitlement/.test(file)) return '账号与会员';
   if (/screening/.test(file)) return '项目初审';
   if (/editor|document|episode|shot|save-|composition/.test(file)) return '文档与分集';
   if (/ai-|assistant|director-|api-|codex/.test(file)) return 'AI 与导演助手';

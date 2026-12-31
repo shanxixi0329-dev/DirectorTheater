@@ -28,7 +28,7 @@ function throwIfCancelled(signal) {
   if (signal.aborted) throw cancelled();
 }
 
-// Cancelling while membership verification or a snapshot is pending must also
+// Cancelling while a snapshot is pending must also
 // stop the request. A late callback cannot release a subsequent request's lock.
 function abortable(task, signal) {
   throwIfCancelled(signal);

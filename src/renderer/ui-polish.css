@@ -9,8 +9,6 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="morandi"] { color-scheme: light; }
 
-/* A short window must scroll navigation instead of pushing the assistant and
-   membership controls below the window. Keep the resize handle outside it. */
 .sidebar { min-height: 0; }
 .shell { align-items: start; }
 .sidebar {
@@ -125,8 +123,6 @@ select option { color: var(--ink); background: var(--panel); }
 .batch-progress { flex-wrap: wrap; }
 .batch-progress > span { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
 .task-review-meta span { max-width: 100%; overflow-wrap: anywhere; }
-.membership-machine { flex-wrap: wrap; }
-.membership-machine code { min-width: 0; }
 
 /* Confirmation feedback must be visible above dialogs and the assistant. */
 #toast {

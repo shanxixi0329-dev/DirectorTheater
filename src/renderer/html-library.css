@@ -1,11 +1,11 @@
 .nav-row.html-child { margin-left:12px; border-left:1px solid var(--line); border-radius:0 7px 7px 0; }
 .nav-row.html-child .nav-view-button { font-size:12px; padding:9px 10px; }
-/* Size the preview from the viewport, including wrapped headers and membership banners. */
+
 .html-shell { height:100vh; min-height:0; overflow:hidden; }
 .html-shell .main { display:flex; flex-direction:column; height:100vh; min-height:0; padding:6px 10px 10px; overflow:hidden; }
 .html-shell .topbar { position:static; flex:0 0 auto; padding:0 0 6px; margin-bottom:0; }
 .html-shell .episode-rail { display:none; }
-.html-shell .membership-banner { flex:0 0 auto; }
+
 .html-shell .sidebar-resizer { z-index:11; }
 .html-shell .sidebar .nav { min-height:0; overflow:auto; }
 .html-page { display:flex; flex:1 1 0; flex-direction:column; width:100%; max-width:none; min-height:0; margin:0; }

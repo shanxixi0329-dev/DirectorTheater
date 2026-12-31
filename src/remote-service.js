@@ -249,7 +249,7 @@ function createRemoteService(options) {
           const abort = () => controller.abort();
           res.once('close',abort);
           try {
-            await options.assertEdit(); active();
+            active();
             notify(p.project.projectPath,'ai','正在生成');
             result = {text:await options.ask(p.project,prompt,controller.signal)};
           } finally {

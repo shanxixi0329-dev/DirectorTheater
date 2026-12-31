@@ -1,7 +1,6 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
@@ -25,6 +24,7 @@ function walkFiles(dir, skipDirs = new Set(['node_modules', '.git', 'installer-o
   const results = [];
   if (!fs.existsSync(dir)) return results;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (dir === root && ["work", "output"].includes(entry.name)) continue;
     if (skipDirs.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) results.push(...walkFiles(full, skipDirs));
@@ -50,17 +50,13 @@ try {
 }
 
 // 3. Forbidden / private file scan across repository
-const allowedPems = new Set([
-  'src/licensing/director-theater-public.pem',
-  'src/licensing/director-theater-public-v013.pem'
-]);
 const repoFiles = walkFiles(root, new Set(['node_modules', '.git', 'installer-output', 'outputs', '.agents']));
 const forbiddenFiles = [];
 for (const file of repoFiles) {
   const rel = path.relative(root, file).replace(/\\/g, '/');
   const base = path.basename(file);
   if (/\.(dtlicense|dtp|pfx|key)$/i.test(base)) forbiddenFiles.push(rel);
-  else if (/\.pem$/i.test(base) && !allowedPems.has(rel)) forbiddenFiles.push(rel);
+  else if (/\.pem$/i.test(base)) forbiddenFiles.push(rel);
   else if (/^\.env(\.|$)/i.test(base)) forbiddenFiles.push(rel);
   else if (/^(membership\.json|director-theater-store\.json|ai-runner-secrets\.json|image-runner-config\.json)/i.test(base)) forbiddenFiles.push(rel);
   else if (rel.startsWith('src/templates/')) forbiddenFiles.push(rel);
@@ -92,18 +88,6 @@ for (const file of scanTargets) {
 if (leaks.length) fail('Sensitive string scan', leaks.join('; '));
 else pass('Sensitive string scan', `${scanTargets.length} files clean`);
 
-// 5. Dual public keys integrity
-try {
-  for (const rel of allowedPems) {
-    const pem = fs.readFileSync(path.join(root, rel), 'utf8');
-    const key = crypto.createPublicKey(pem);
-    if (key.asymmetricKeyType !== 'rsa') throw new Error(`${rel} is not an RSA public key`);
-  }
-  pass('Dual public key verification', 'legacy + v013 RSA public keys valid');
-} catch (err) {
-  fail('Dual public key verification', err.message || String(err));
-}
-
 // 6. Version parity check
 const versionChecks = [
   { file: 'src/renderer/index.html', re: new RegExp(`<title>导演台剧场 V${version.replace(/\./g, '\\.')}</title>`) },
@@ -124,7 +108,7 @@ if (versionMismatches.length) fail('Version parity', `Missing V${version} in: ${
 else pass('Version parity', `all release files aligned to V${version}`);
 
 // 7. Required launch docs & markdown local link/image verification
-const requiredDocs = ['README.md', 'CHANGELOG.md', 'PRIVACY.md', 'SECURITY.md', 'THIRD-PARTY-NOTICES.md', 'docs/quickstart.md', 'docs/activation.md', 'docs/faq.md', 'docs/windows-release.md'];
+const requiredDocs = ['README.md', 'CHANGELOG.md', 'PRIVACY.md', 'SECURITY.md', 'THIRD-PARTY-NOTICES.md', 'docs/quickstart.md', 'docs/faq.md', 'docs/windows-release.md'];
 const missingDocs = requiredDocs.filter(rel => !fs.existsSync(path.join(root, rel)));
 if (missingDocs.length) fail('Required release docs', `Missing: ${missingDocs.join(', ')}`);
 else pass('Required release docs', `${requiredDocs.length} documents present`);
@@ -150,8 +134,8 @@ else pass('Markdown local links & images', 'all relative docs & screenshots exis
 
 // 8. Packaging exclusion & CSP safety check
 const buildFiles = pkg.build?.files || [];
-if (!buildFiles.includes('!src/**/*.dtlicense') || !buildFiles.includes('!src/templates/**')) {
-  fail('Packaging exclusions', 'package.json build.files must exclude !src/**/*.dtlicense and !src/templates/**');
+if (!buildFiles.includes('!src/templates/**')) {
+  fail('Packaging exclusions', 'package.json build.files must exclude !src/templates/**');
 } else {
   pass('Packaging exclusions', 'licenses and private templates excluded from public installer');
 }

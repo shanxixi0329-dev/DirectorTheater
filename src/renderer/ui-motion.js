@@ -12,7 +12,6 @@
     { key: 'theme', track: '.theme-switcher', active: '.theme-choice.active' },
     { key: 'workspace-tabs', track: '.workspace-tabs', active: '.workspace-tab.active' },
     { key: 'asset-filters', track: '.asset-filters', active: '.asset-filter.active' },
-    { key: 'membership-tabs', track: '.membership-tabs', active: '.membership-tab.active' },
     { key: 'motion-picker', track: '.ui-motion-picker', active: '.ui-motion-option.active' }
   ]);
   const DONE_SVG_NS = 'http://www.w3.org/2000/svg';

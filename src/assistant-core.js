@@ -24,7 +24,7 @@
     const scriptReady=(c.stages||[]).some(s=>s.id==='script'&&s.status!=='missing');
     const missing=(c.stages||[]).find(s=>['missing','ready'].includes(s.status)&&!s.optional&&!(s.id==='source'&&scriptReady));
     if(missing)return {mood:'idle',title:'下一步可以做什么',message:`本集${missing.label||names[missing.id]||missing.id}${missing.status==='ready'?'已有资料，等待你核对确认。':'尚未准备好，先确认输入资料。'}`,actions:[{label:'打开'+(missing.label||names[missing.id]||missing.id),target:stageViews[missing.id]||'director-home',type:'view'},{label:'制作总览',target:'director-home',type:'view'}],tasks};
-    return {mood:'idle',title:c.readonly?'当前为阅读模式':'随时帮你梳理下一步',message:c.readonly?'会员到期后可继续查看项目资料；编辑需要有效会员。':'可以逐镜调整、做内容检查或审片。是否通过，以你的检查与确认记录为准。',actions:[{label:'镜头工作台',target:'shot-studio',type:'view'},{label:'检查与优化',target:'quality-center',type:'view'},{label:'审片',target:'review',type:'view'}],tasks};
+    return {mood:'idle',title:'随时帮你梳理下一步',message:'可以逐镜调整、做内容检查或审片。是否通过，以你的检查与确认记录为准。',actions:[{label:'镜头工作台',target:'shot-studio',type:'view'},{label:'检查与优化',target:'quality-center',type:'view'},{label:'审片',target:'review',type:'view'}],tasks};
   }
   return {describe,names};
 });

@@ -6,18 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 
 const aiCore = require('../src/ai-core');
-const { extractLicenseToken } = require('../src/membership-service');
 const { buildQueueFromAssetsRegistry } = require('../src/codex-queue-service');
 const { createAutomationService } = require('../src/automation-service');
 const { CATALOG } = require('../src/template-library');
 const { createApiService } = require('../src/api-integration');
 
-test('extractLicenseToken extracts DT1 token embedded inside WeChat chat text', () => {
-  const sample = 'DT1.eyJwcm9kdWN0IjoiZGlyZWN0b3ItdGhlYXRlciJ9.abc123_-XYZ';
-  assert.equal(extractLicenseToken(`你好，这是你的永久激活码：${sample} 直接复制激活就行`), sample);
-  assert.equal(extractLicenseToken(`  ${sample}\r\n  `), sample);
-  assert.equal(extractLicenseToken(''), '');
-});
 
 test('ai-core accepts local Magpie gateway without API key while remote providers still require API key', () => {
   const magpieCfg = aiCore.normalizeRunnerConfig({

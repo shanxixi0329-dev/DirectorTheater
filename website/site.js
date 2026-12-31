@@ -36,14 +36,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  const portal = window.DTPortal;
-  portal?.hydrateNavAccountButton();
-  document.querySelectorAll('[data-portal-page]').forEach(link => {
-    const url = portal?.accountPageUrl(link.dataset.portalPage);
-    if (!url) return;
-    link.href = url;
-    if (link.dataset.portalLabel) link.textContent = link.dataset.portalLabel;
-  });
 
   // 3. Generic Segmented Sub-View Controller (supports hash deep-links + keyboard navigation)
   function initTabGroup(containerSelector, buttonSelector, options = {}) {
@@ -134,66 +126,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const settings = window.DT_SITE_CONFIG || {};
   const installerLinks = document.querySelectorAll('[data-installer-link]');
-  const accountHub = portal?.accountPageUrl('account.html');
-  const purchaseStatus = document.getElementById('purchase-status');
-
-  function renderDownload(remote) {
-    const candidate = portal?.httpsLink(remote?.downloadUrl);
-    const releaseIndex = 'https://github.com/shanxixi0329-dev/DirectorTheater/releases';
-    const custom = candidate && candidate !== releaseIndex && candidate !== releaseIndex + '/latest';
-    const url = custom ? candidate : settings.downloadUrl;
-    if (url) installerLinks.forEach(link => { link.href = url; });
+  if (settings.downloadUrl) installerLinks.forEach(link => { link.href = settings.downloadUrl; });
     const version = document.getElementById('dl-version');
     if (version) {
       const size = document.getElementById('dl-size');
-      const knownInstaller = !custom || candidate === settings.downloadUrl;
-      version.textContent = knownInstaller ? settings.downloadVersion : remote.downloadVersion || '自定义安装包';
-      size.hidden = !knownInstaller || !settings.downloadSizeBytes;
+      version.textContent = settings.downloadVersion;
+      size.hidden = !settings.downloadSizeBytes;
       if (!size.hidden) size.textContent = (settings.downloadSizeBytes / (1024 * 1024)).toFixed(1) + ' MiB';
-      const hash = (knownInstaller ? settings.downloadSha256 : remote.downloadSha256) || '';
+      const hash = settings.downloadSha256 || '';
       document.getElementById('dl-sha-box').hidden = !/^[0-9a-f]{64}$/i.test(hash);
       document.getElementById('dl-sha-val').textContent = hash;
-      document.getElementById('dl-release-link').href = knownInstaller ? settings.releaseUrl : releaseIndex;
-      if (custom && remote.downloadNotes) document.getElementById('dl-notes').textContent = remote.downloadNotes;
+      document.getElementById('dl-release-link').href = settings.releaseUrl;
     }
-    const footer = document.getElementById('footer-sub');
-    if (footer && remote?.icpNumber) footer.textContent = 'DIRECTOR THEATER · ' + remote.icpNumber;
-  }
-
-  const offlineGuide = purchaseStatus?.textContent;
-  function renderPurchase(guide, accountReady) {
-    if (!purchaseStatus) return;
-    const url = accountReady ? portal.httpsLink(guide?.purchaseUrl || settings.purchaseUrl) : '';
-    const contact = guide?.contactWechat || settings.contactWechat || '';
-    purchaseStatus.textContent = accountReady
-      ? (url || contact ? '获取兑换码后，可在个人中心或桌面端激活。' : '已有兑换码可前往个人中心激活。')
-      : offlineGuide;
-    const buy = document.getElementById('buy-link');
-    buy.hidden = !url;
-    if (url) {
-      buy.href = url;
-      buy.textContent = guide?.purchaseLabel || settings.purchaseLabel;
-    }
-    const support = document.getElementById('purchase-contact');
-    support.hidden = !contact;
-    if (contact) document.getElementById('purchase-contact-value').textContent = contact;
-    const redeem = document.getElementById('redeem-link');
-    redeem.hidden = !accountReady;
-    if (accountReady) redeem.href = accountHub;
-  }
-
-  renderDownload();
-  renderPurchase();
-  if (accountHub && installerLinks.length) {
-    const accountOrigin = new URL(accountHub).origin;
-    const publicSettings = path => fetch(accountOrigin + path, { credentials: 'omit', signal: AbortSignal.timeout(6000) })
-      .then(res => res.ok ? res.json() : null).catch(() => null);
-    void publicSettings('/v1/public/site-config').then(renderDownload);
-    if (purchaseStatus) {
-      void publicSettings('/v1/public/purchase-guide').then(guide => renderPurchase(guide, Boolean(guide)));
-    }
-  }
-
   // 4. Copy Download Link Button (pricing.html#download)
   const copyBtn = document.getElementById('copy-download');
   const copyStatus = document.getElementById('copy-status');
@@ -216,14 +160,4 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
-  document.getElementById('copy-contact')?.addEventListener('click', async () => {
-    const value = document.getElementById('purchase-contact-value');
-    const status = document.getElementById('copy-contact-status');
-    try {
-      await navigator.clipboard.writeText(value.textContent);
-      status.textContent = '已复制客服微信';
-    } catch {
-      status.textContent = '请长按或选中微信号复制';
-    }
-  });
 });

@@ -154,9 +154,9 @@ async function handleUsabilityAction(action, button = null) {
     renderActionDialog();
   } else if (action === 'ux-workspace-settings') {
     state.actionDialog = null;
-    state.membershipTab = 'preferences';
-    state.membershipModalOpen = true;
-    renderMembershipModal();
+    state.settingsTab = 'preferences';
+    state.settingsModalOpen = true;
+    renderSettingsModal();
   } else if (action === 'ux-motion-level') {
     const level = button?.dataset?.motionLevel || 'full';
     const next = window.DirectorUIMotion?.setLevel?.(level);
@@ -176,7 +176,7 @@ async function handleUsabilityAction(action, button = null) {
       ...(pin ? { pinOptionalTools: Boolean(pin.checked) } : {}),
       ...(verify ? { verifyReviewVersions: Boolean(verify.checked) } : {})
     });
-    if (state.membershipModalOpen) {
+    if (state.settingsModalOpen) {
       render();
       showToast('界面偏好已保存。');
     } else {

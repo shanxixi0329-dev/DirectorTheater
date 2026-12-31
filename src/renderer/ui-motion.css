@@ -87,9 +87,7 @@
   background-color: #527d69;
   border-color: #9bb29e;
 }
-:root[data-theme="dark"] :is(.button.secondary, .theme-switcher, .membership-chip) {
-  box-shadow: inset 0 1px 0 #fff9ec07;
-}
+
 :root[data-theme="dark"] .button.secondary:not(:disabled):hover {
   border-color: #d9bd9180;
 }
@@ -101,16 +99,7 @@
 
 /* Controls communicate hover/press/selection. Transition only painted colours
    and a local button transform; dimensions, text and scroll are never animated. */
-:root[data-ui-motion="full"] :is(
-  .button, .nav-view-button, .theme-choice, .episode-rail button,
-  .source-file, .html-file, .director-shot, .review-video-item,
-  .asset-filter, .workflow-stage, .project-entry, .document-format-select,
-  .membership-chip, .assistant-tabs button, .assistant-close
-) {
-  transition-property: background-color, border-color, color, opacity;
-  transition-duration: var(--ui-motion-fast);
-  transition-timing-function: var(--ui-ease-out);
-}
+
 :root[data-ui-motion="full"] :is(.button, .nav-view-button, .theme-choice, .assistant-close, .ui-password-toggle) {
   transition-property: background-color, border-color, color, opacity, transform;
 }
@@ -514,27 +503,11 @@ html[data-theme] .button.quiet[data-ui-done="true"] {
 /* Reduced retains quick colour feedback, with no displacement or entrance.
    Off is global to interface effects including the pre-existing drawer/toast;
    video playback is never paused or modified by this setting. */
-:root[data-ui-motion="reduced"] :is(
-  .button, .nav-view-button, .theme-choice, .episode-rail button,
-  .source-file, .html-file, .director-shot, .review-video-item,
-  .asset-filter, .workflow-stage, .project-entry, .membership-chip,
-  .assistant-tabs button, .assistant-close, .ui-password-toggle
-) {
-  transition-property: background-color, border-color, color;
-  transition-duration: 80ms;
-  transition-timing-function: ease-out;
-}
+
 :root[data-ui-motion="reduced"] :is(.ai-drawer, #toast, .asset-card, .ui-eye-slash, .ui-eye-pupil, .wizard-steps::after, .replace-steps::after, .asset-batch-progress-seg) {
   transition: none;
 }
-:root[data-ui-motion="off"] :is(
-  .button, .nav-view-button, .theme-choice, .episode-rail button,
-  .source-file, .html-file, .director-shot, .review-video-item,
-  .asset-filter, .workflow-stage, .project-entry, .document-format-select,
-  .membership-chip, .assistant-tabs button, .assistant-close, .ui-password-toggle,
-  .ai-drawer, #toast, .asset-card, .review-note, .ui-eye-slash, .ui-eye-pupil,
-  .wizard-steps::after, .replace-steps::after, .asset-batch-progress-seg
-) { transition: none !important; }
+
 :root[data-ui-motion="off"] .sidebar-resizer::after { transition: none !important; }
 :root:not([data-ui-motion="full"]) :is(
   .ui-motion-page-entry, .ui-motion-nav-entry, .ui-motion-modal-entry,

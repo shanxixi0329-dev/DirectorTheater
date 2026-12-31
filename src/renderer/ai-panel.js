@@ -156,7 +156,6 @@ function aiChosenDocument(collection, category) {
 }
 
 function aiBuiltinTemplatesForCategory(category) {
-  if (!membershipCanUseBuiltinTemplates()) return [];
   const all = state.builtinTemplates || [];
   if (category === 'script') return all.filter((item) => item.category === 'script');
   if (category === 'storyboard') return all.filter((item) => item.category === 'shotlist');
@@ -170,7 +169,6 @@ function aiEffectiveRequirement(category) {
     const external = aiChosenDocument('ruleDocuments', category);
     if (external) return { source: 'file', doc: external };
   }
-  if (!membershipCanUseBuiltinTemplates()) return { source: 'none', doc: null };
   const templates = normalizeWorkflowTemplates(state.project?.workflowTemplates);
   const slot = category === 'script'
     ? 'script'

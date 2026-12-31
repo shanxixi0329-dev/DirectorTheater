@@ -22,7 +22,7 @@ async function fixture(t, overrides={}) {
   let now=Date.now();
   const host=createRemoteService({logFile,now:()=>now,review,reviewAction:review.act,
     resolveProject:()=>project,readText:file=>fs.readFile(file,'utf8'),
-    changed:p=>host.notify(p,'review'),assertEdit:async()=>{},
+    changed:p=>host.notify(p,'review'),
     ask:async(p,text)=>text+' '+p.aiRunner.apiKey});
   t.after(async()=>{await host.stop();await fs.rm(root,{recursive:true,force:true,maxRetries:5});});
   const probe=net.createServer();

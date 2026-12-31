@@ -106,7 +106,7 @@
 .main:has(.review-view) > .topbar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 3px 0; }
 .main:has(.review-view) .episode-rail { flex: 1 1 160px; min-width: 0; margin: 0; padding: 0; }
 .main:has(.review-view) :is(.project-switch-status,.workspace-update-notice) { flex-basis: 100%; order: 1; }
-.main:has(.review-view) > .membership-banner { margin: 0 0 3px; padding: 2px 8px; }
+
 #review-project-tools {
   position: fixed; position-anchor: auto; inset: auto; top: anchor(bottom); right: auto;
   left: clamp(8px, anchor(left), calc(100vw - min(800px, 94vw) - 8px));

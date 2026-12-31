@@ -249,17 +249,6 @@ body {
   background: var(--studio-well);
   border: 1px solid var(--studio-border);
 }
-.membership-chip {
-  border-radius: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  background: var(--surface-soft);
-  color: var(--ink);
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 
 /* --- Tactile Capsule Tracks (Leaf Tabs / Theme Switcher / Asset Filters) --- */
 .theme-switcher,
@@ -668,12 +657,6 @@ html[data-theme] .asset-filters[data-ui-glide-ready="true"] .asset-filter.active
   border-bottom: 1px solid var(--studio-border);
 }
 
-/* ============================================================================
-   UI Moments Studio Visual Overhaul — High-Impact Surfaces & Components
-   (Director Overview, Welcome Hero, Automation Pipeline, Asset Batch 3-Step
-    Track, Membership Activation & Admin Issuer Mini-App, Floating Glass Toast)
-   ============================================================================ */
-
 /* --- Director Home: Editorial Hero Banner + Color-Coded Stage Cards --- */
 .director-toolbar {
   padding-bottom: 14px;
@@ -929,191 +912,10 @@ html[data-theme] .project-entry:hover {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
-/* --- Membership Center: Leaf Tabs, Drag Dropzone, Admin Issuer Mini-App --- */
-.membership-modal {
+.settings-modal {
   width: min(680px, 94vw) !important;
   max-height: 88vh;
   overflow-y: auto;
-}
-.membership-tabs {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  margin: 12px 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--studio-border);
-  background: var(--studio-well);
-  box-shadow: var(--studio-shadow-well);
-}
-.membership-tabs .ui-glide-pill {
-  border-radius: 9px;
-  background: var(--studio-card);
-  box-shadow: var(--studio-shadow-pill);
-  border: 1px solid var(--studio-border);
-}
-.membership-tab {
-  position: relative;
-  z-index: 1;
-  border: 0;
-  border-radius: 9px;
-  padding: 7px 16px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-.membership-tab:hover {
-  color: var(--ink);
-}
-.membership-tab.active {
-  color: var(--ink);
-}
-.membership-tabs:not([data-ui-glide-ready="true"]) .membership-tab.active {
-  background: var(--studio-card);
-  box-shadow: var(--studio-shadow-pill);
-}
-.membership-admin-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding: 13px 16px;
-  margin: 10px 0 14px;
-  border-radius: 13px;
-  border: 1px solid color-mix(in srgb, var(--studio-emerald) 44%, var(--studio-border));
-  background: color-mix(in srgb, var(--studio-emerald) 11%, var(--studio-card));
-  box-shadow: var(--studio-specular);
-}
-.membership-admin-banner strong {
-  display: block;
-  font-size: 13.5px;
-  color: var(--ink);
-}
-.membership-admin-banner small {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.membership-quick-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 8px 0 12px;
-}
-.membership-dropzone {
-  padding: 18px 16px;
-  border-radius: 14px;
-  border: 1.5px dashed var(--studio-border-strong);
-  background: var(--studio-well);
-  text-align: center;
-  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
-}
-.membership-dropzone strong {
-  display: block;
-  font-size: 13px;
-  color: var(--ink);
-}
-.membership-dropzone span {
-  display: block;
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.membership-dropzone.is-dragover,
-.membership-dropzone:focus-visible {
-  border-color: var(--studio-emerald);
-  background: color-mix(in srgb, var(--studio-emerald) 12%, var(--studio-card));
-  box-shadow: 0 0 0 3px var(--studio-emerald-soft);
-  outline: none;
-}
-.membership-manual-box {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  border: 1px solid var(--studio-border);
-  background: var(--studio-well);
-}
-.membership-manual-box summary {
-  cursor: pointer;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.membership-manual-box textarea {
-  margin-top: 10px;
-  width: 100%;
-}
-.membership-issuer-plans {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: 8px;
-}
-.membership-plan-choice {
-  display: grid;
-  gap: 3px;
-  text-align: left;
-  padding: 10px 12px;
-  border-radius: 11px;
-  border: 1px solid var(--studio-border);
-  background: var(--studio-well);
-  color: var(--ink);
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
-}
-.membership-plan-choice strong {
-  font-size: 13px;
-}
-.membership-plan-choice span {
-  font-size: 11px;
-  color: var(--muted);
-}
-.membership-plan-choice.active {
-  background: color-mix(in srgb, var(--studio-emerald) 13%, var(--studio-card));
-  border-color: var(--studio-emerald);
-  box-shadow: 0 0 0 2px var(--studio-emerald-soft);
-}
-.membership-issuer-machine {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.membership-issuer-machine input {
-  flex: 1;
-  min-width: 0;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-}
-.membership-issued-card {
-  margin-top: 14px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--studio-emerald) 40%, var(--studio-border));
-  background: color-mix(in srgb, var(--studio-emerald) 6%, var(--studio-well));
-}
-.membership-issued-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-.membership-issued-head strong {
-  display: block;
-  font-size: 13.5px;
-}
-.membership-issued-head small {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 11.5px;
-}
-.membership-issued-token {
-  width: 100%;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 11px;
-  margin-bottom: 10px;
 }
 
 /* --- Floating Studio Toast Pill --- */

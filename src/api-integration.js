@@ -601,7 +601,7 @@ function createApiService({ readTextDocument, archiveReply, onEvent, assertBuilt
       ? aiCore.scriptCompletionOptions(config, kind)
       : aiCore.completionOptionsForTask(config, kind);
     const previewByEpisode = new Map();
-    // 保留用户已选要求文件；缺失或无会员权限时不发请求、不清已有断点。
+    // 保留用户已选要求文件；缺失时不发请求、不清已有断点。
     await taskRequirements(project, kind);
     if (controller) throw new Error('已有 API 批量任务在运行。');
     const checkpointPath = path.join(project.projectPath, '.ai-director', `api-batch-${kind}.json`);
